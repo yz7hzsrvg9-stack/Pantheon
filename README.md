@@ -35,7 +35,7 @@ Actual features vary by provider and model.
 - JPEG, PNG and PDF multimodal attachments where supported by the provider/model (tested; 4 MiB aggregate binary ceiling)
 - OpenAI-compatible generated-image output/display path (implemented, but not fully provider-qualified for v1.0)
 - Finder drag-and-drop attachments
-- Markdown rendering including headings, emphasis, code, lists, blockquotes and lightweight tables
+- Markdown rendering including headings, emphasis, strikethrough, code, lists, blockquotes, horizontal rules and links
 - Speech and Services integration
 - Encrypted local conversation storage
 - Application lock with destructive Reset App that removes the encrypted archive, conversation-encryption key and stored credentials
