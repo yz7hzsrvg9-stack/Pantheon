@@ -1,0 +1,51 @@
+{
+	Name = "GB1 Suite";
+	AppleEventCode = "\"GB1S\";";
+	Commands = {
+		Ask = {
+			CommandClass = GB1AskScriptCommand;
+			AppleEventCode = GB1SASKQ;
+			Type = text;
+			Result = {
+				Type = text;
+			};
+			Arguments = {
+				context = {
+					AppleEventCode = CONT;
+					Type = text;
+					Optional = YES;
+				};
+			};
+		};
+		CreateConversation = {
+			CommandClass = "GB1CreateConversationScriptCommand";
+			AppleEventCode = GB1SCRCV;
+			Type = text;
+			Result = {
+				Type = text;
+			};
+		};
+		LatestResponse = {
+			CommandClass = "GB1LatestResponseScriptCommand";
+			AppleEventCode = GB1SLTRS;
+			Result = {
+				Type = text;
+			};
+		};
+		ExportConversation = {
+			CommandClass = "GB1ExportConversationScriptCommand";
+			AppleEventCode = GB1SEXPT;
+			Type = text;
+			Result = {
+				Type = boolean;
+			};
+			Arguments = {
+				format = {
+					AppleEventCode = FRMT;
+					Type = text;
+					Optional = YES;
+				};
+			};
+		};
+	};
+}

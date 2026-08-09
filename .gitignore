@@ -1,0 +1,23 @@
+# Xcode build products
+build/
+DerivedData/
+
+# Xcode per-user state
+*.pbxuser
+*.mode1v3
+*.mode2v3
+*.perspectivev3
+xcuserdata/
+
+# macOS metadata
+.DS_Store
+._*
+
+# Editor/temp files
+*~
+*.swp
+
+# Runtime/user data — never commit credentials or conversations
+*.keychain
+conversations.plist
+*.penc

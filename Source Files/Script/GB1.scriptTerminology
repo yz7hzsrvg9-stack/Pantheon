@@ -1,0 +1,30 @@
+{
+    Name = "GB1 Suite";
+    Commands = {
+        Ask = {
+            Name = "ask";
+            Description = "Send a prompt to GB1 and wait for the assistant response.";
+            DirectParameter = "the prompt text";
+            Arguments = { context = { Name = "context"; Description = "Optional context appended to the prompt."; }; };
+            Result = "the assistant response";
+        };
+        CreateConversation = {
+            Name = "create conversation";
+            Description = "Create and select a new conversation.";
+            DirectParameter = "the conversation name";
+            Result = "the new conversation identifier";
+        };
+        LatestResponse = {
+            Name = "latest response";
+            Description = "Return the latest assistant response in the current conversation.";
+            Result = "the latest assistant response";
+        };
+        ExportConversation = {
+            Name = "export conversation";
+            Description = "Export the current conversation to a POSIX path.";
+            DirectParameter = "the destination POSIX path";
+            Arguments = { format = { Name = "as"; Description = "txt, rtf, or html"; }; };
+            Result = "true when the export succeeds";
+        };
+    };
+}

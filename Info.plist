@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>English</string>
+	<key>CFBundleExecutable</key>
+	<string>${EXECUTABLE_NAME}</string>
+	<key>CFBundleIconFile</key>
+	<string>Pantheon.icns</string>
+	<key>CFBundleGetInfoString</key>
+	<string>Pantheon — native multi-provider AI for PowerPC Mac OS X</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleDisplayName</key>
+	<string>Pantheon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.david.pantheon</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Pantheon</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleSignature</key>
+	<string>????</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>NSMainNibFile</key>
+	<string>MainMenu</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Send Selection to Pantheon</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendSelectionToPantheon</string>
+			<key>NSPortName</key>
+			<string>Pantheon</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+			<key>NSUserData</key>
+			<string>send</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Summarise with Pantheon</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendSelectionToPantheon</string>
+			<key>NSPortName</key>
+			<string>Pantheon</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+			<key>NSUserData</key>
+			<string>summarize</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Explain with Pantheon</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendSelectionToPantheon</string>
+			<key>NSPortName</key>
+			<string>Pantheon</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+			<key>NSUserData</key>
+			<string>explain</string>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Rewrite with Pantheon</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>sendSelectionToPantheon</string>
+			<key>NSPortName</key>
+			<string>Pantheon</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>NSStringPboardType</string>
+			</array>
+			<key>NSUserData</key>
+			<string>rewrite</string>
+		</dict>
+	</array>
+</dict>
+</plist>
