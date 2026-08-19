@@ -2,6 +2,9 @@
 //  GB1Network.m
 //  Pantheon
 //
+//  HTTP/HTTPS transport update: trusted local endpoints may use plain HTTP;
+//  Internet/default API endpoints continue to use wolfSSL TLS.
+//
 
 #import "GB1Network.h"
 #import "GB1JSON.h"
@@ -48,6 +51,25 @@ static void GB1CloseSocketSafely(int socketFD)
                          port:(int)port
                         error:(NSString **)errorMessage;
 
++ (BOOL)socketPeerIsTrustedLocal:(int)socketFD;
+
++ (BOOL)shouldUseTLSForSocket:(int)socketFD
+                         port:(int)port;
+
++ (BOOL)writeAllData:(NSData *)data
+             socketFD:(int)socketFD
+                error:(NSString **)errorMessage;
+
++ (int)readFromSocketFD:(int)socketFD
+                  buffer:(unsigned char *)buffer
+                  length:(int)length
+                cleanEOF:(BOOL *)cleanEOF
+                   error:(NSString **)errorMessage;
+
++ (NSString *)HTTPHostHeaderForHost:(NSString *)host
+                               port:(int)port
+                             useTLS:(BOOL)useTLS;
+
 + (BOOL)openTLSConnection:(GB1TLSConnection *)connection
                  socketFD:(int)socketFD
                      host:(NSString *)host
@@ -72,6 +94,8 @@ static void GB1CloseSocketSafely(int socketFD)
 + (NSData *)buildHTTPRequestWithMethod:(NSString *)method
                                   path:(NSString *)path
                                   host:(NSString *)host
+                                  port:(int)port
+                                useTLS:(BOOL)useTLS
                           bearerAPIKey:(NSString *)apiKey
                                headers:(NSDictionary *)headers
                               jsonBody:(NSData *)jsonBody;
@@ -559,6 +583,201 @@ static void GB1CloseSocketSafely(int socketFD)
     }
 }
 
+
++ (BOOL)socketPeerIsTrustedLocal:(int)socketFD
+{
+    struct sockaddr_storage storage;
+    socklen_t storageLength;
+
+    memset(&storage, 0, sizeof storage);
+    storageLength = (socklen_t)sizeof storage;
+
+    if (getpeername(socketFD, (struct sockaddr *)&storage, &storageLength) != 0) {
+        return NO;
+    }
+
+    if (storage.ss_family == AF_INET) {
+        const struct sockaddr_in *address;
+        const unsigned char *bytes;
+
+        address = (const struct sockaddr_in *)&storage;
+        bytes = (const unsigned char *)&address->sin_addr.s_addr;
+
+        if (bytes[0] == 10) return YES;
+        if (bytes[0] == 127) return YES;
+        if (bytes[0] == 169 && bytes[1] == 254) return YES;
+        if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return YES;
+        if (bytes[0] == 192 && bytes[1] == 168) return YES;
+        if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return YES;
+
+        return NO;
+    }
+
+    if (storage.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *address6;
+        const unsigned char *bytes6;
+        int i;
+        BOOL loopback;
+
+        address6 = (const struct sockaddr_in6 *)&storage;
+        bytes6 = (const unsigned char *)&address6->sin6_addr;
+
+        loopback = YES;
+        for (i = 0; i < 15; i++) {
+            if (bytes6[i] != 0) {
+                loopback = NO;
+                break;
+            }
+        }
+        if (loopback && bytes6[15] == 1) return YES;
+
+        /* fc00::/7 -- IPv6 unique-local addresses. */
+        if ((bytes6[0] & 0xFE) == 0xFC) return YES;
+
+        /* fe80::/10 -- IPv6 link-local addresses. */
+        if (bytes6[0] == 0xFE && (bytes6[1] & 0xC0) == 0x80) return YES;
+
+        return NO;
+    }
+
+    return NO;
+}
+
++ (BOOL)shouldUseTLSForSocket:(int)socketFD
+                         port:(int)port
+{
+    BOOL customCAEnabled;
+
+    /* Standard HTTP is always plain; common HTTPS ports remain explicitly TLS. */
+    if (port == 80) return NO;
+    if (port == 443 || port == 8443 || port == 9443) return YES;
+
+    /* A deliberately selected CA bundle is evidence that TLS is intended. */
+    [gb1ConfigurationLock lock];
+    customCAEnabled = gb1UseCustomCABundle;
+    [gb1ConfigurationLock unlock];
+    if (customCAEnabled) return YES;
+
+    /*
+     * Pantheon's public API predates an explicit scheme argument.  Preserve
+     * existing HTTPS behaviour for public endpoints, while allowing the
+     * conventional local-LLM case (localhost/private LAN + non-TLS port) to
+     * use plain HTTP without changing every historical caller.
+     */
+    if ([self socketPeerIsTrustedLocal:socketFD]) return NO;
+
+    return YES;
+}
+
++ (BOOL)writeAllData:(NSData *)data
+             socketFD:(int)socketFD
+                error:(NSString **)errorMessage
+{
+    const unsigned char *bytes;
+    unsigned int totalLength;
+    unsigned int offset;
+
+    bytes = (const unsigned char *)[data bytes];
+    totalLength = (unsigned int)[data length];
+    offset = 0;
+
+    while (offset < totalLength) {
+        ssize_t result;
+
+        if (gb1CancellationRequested) {
+            if (errorMessage != NULL) *errorMessage = @"Request cancelled";
+            return NO;
+        }
+
+        errno = 0;
+        result = send(socketFD,
+                      bytes + offset,
+                      (size_t)(totalLength - offset),
+                      0);
+
+        if (result > 0) {
+            offset += (unsigned int)result;
+            continue;
+        }
+
+        if (result < 0 && errno == EINTR) continue;
+
+        if (errorMessage != NULL) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                *errorMessage = @"Request timed out while sending data";
+            } else {
+                *errorMessage = [NSString stringWithFormat:
+                    @"Socket write failed: %s", strerror(errno)];
+            }
+        }
+        return NO;
+    }
+
+    return YES;
+}
+
++ (int)readFromSocketFD:(int)socketFD
+                  buffer:(unsigned char *)buffer
+                  length:(int)length
+                cleanEOF:(BOOL *)cleanEOF
+                   error:(NSString **)errorMessage
+{
+    ssize_t result;
+
+    if (cleanEOF != NULL) *cleanEOF = NO;
+
+    for (;;) {
+        if (gb1CancellationRequested) {
+            if (errorMessage != NULL) *errorMessage = @"Request cancelled";
+            return -1;
+        }
+
+        errno = 0;
+        result = recv(socketFD, buffer, (size_t)length, 0);
+
+        if (result > 0) return (int)result;
+
+        if (result == 0) {
+            if (cleanEOF != NULL) *cleanEOF = YES;
+            return 0;
+        }
+
+        if (errno == EINTR) continue;
+
+        if (errorMessage != NULL) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                *errorMessage = @"Request timed out waiting for data";
+            } else {
+                *errorMessage = [NSString stringWithFormat:
+                    @"Socket read failed: %s", strerror(errno)];
+            }
+        }
+        return -1;
+    }
+}
+
++ (NSString *)HTTPHostHeaderForHost:(NSString *)host
+                               port:(int)port
+                             useTLS:(BOOL)useTLS
+{
+    NSString *authorityHost;
+    BOOL needsPort;
+
+    authorityHost = host;
+
+    if ([host rangeOfString:@":"].location != NSNotFound &&
+        ![host hasPrefix:@"["]) {
+        authorityHost = [NSString stringWithFormat:@"[%@]", host];
+    }
+
+    needsPort = (useTLS ? (port != 443) : (port != 80));
+    if (needsPort) {
+        return [NSString stringWithFormat:@"%@:%d", authorityHost, port];
+    }
+
+    return authorityHost;
+}
+
 + (void)deliverStreamingText:(NSString *)text
                       target:(id)target
                     selector:(SEL)selector
@@ -793,6 +1012,7 @@ static void GB1CloseSocketSafely(int socketFD)
 {
     int socketFD;
     GB1TLSConnection tls;
+    BOOL useTLS;
     NSData *requestData;
     NSMutableData *wire;
     NSMutableData *ssePending;
@@ -832,11 +1052,13 @@ static void GB1CloseSocketSafely(int socketFD)
         return nil;
     }
     gb1ActiveSocketFD = socketFD;
+    memset(&tls, 0, sizeof tls);
+    useTLS = [self shouldUseTLSForSocket:socketFD port:port];
 
-    if (![self openTLSConnection:&tls
-                        socketFD:socketFD
-                            host:host
-                           error:errorMessage]) {
+    if (useTLS && ![self openTLSConnection:&tls
+                                socketFD:socketFD
+                                    host:host
+                                   error:errorMessage]) {
         GB1CloseSocketSafely(socketFD);
         [gb1RequestLock unlock];
         return nil;
@@ -845,15 +1067,25 @@ static void GB1CloseSocketSafely(int socketFD)
     requestData = [self buildHTTPRequestWithMethod:@"POST"
                                               path:path
                                               host:host
+                                              port:port
+                                            useTLS:useTLS
                                       bearerAPIKey:apiKey
                                            headers:nil
                                           jsonBody:jsonData];
 
-    if (![self writeAllData:requestData TLSConnection:&tls error:errorMessage]) {
-        [self closeTLSConnection:&tls];
-        GB1CloseSocketSafely(socketFD);
-        [gb1RequestLock unlock];
-        return nil;
+    if (useTLS) {
+        if (![self writeAllData:requestData TLSConnection:&tls error:errorMessage]) {
+            [self closeTLSConnection:&tls];
+            GB1CloseSocketSafely(socketFD);
+            [gb1RequestLock unlock];
+            return nil;
+        }
+    } else {
+        if (![self writeAllData:requestData socketFD:socketFD error:errorMessage]) {
+            GB1CloseSocketSafely(socketFD);
+            [gb1RequestLock unlock];
+            return nil;
+        }
     }
 
     wire = [NSMutableData data];
@@ -877,11 +1109,19 @@ static void GB1CloseSocketSafely(int socketFD)
     while (!gb1CancellationRequested && !done) {
         int bytesRead;
 
-        bytesRead = [self readFromTLSConnection:&tls
-                                         buffer:readBuffer
-                                         length:(int)sizeof readBuffer
-                                       cleanEOF:&cleanEOF
-                                          error:&readError];
+        if (useTLS) {
+            bytesRead = [self readFromTLSConnection:&tls
+                                             buffer:readBuffer
+                                             length:(int)sizeof readBuffer
+                                           cleanEOF:&cleanEOF
+                                              error:&readError];
+        } else {
+            bytesRead = [self readFromSocketFD:socketFD
+                                        buffer:readBuffer
+                                        length:(int)sizeof readBuffer
+                                      cleanEOF:&cleanEOF
+                                         error:&readError];
+        }
         if (bytesRead <= 0) {
             break;
         }
@@ -1043,38 +1283,58 @@ static void GB1CloseSocketSafely(int socketFD)
         [deliveryBuffer setString:@""];
     }
 
-    if (outToolCalls != NULL && [toolCallFragments count] > 0) {
+    if ([toolCallFragments count] > 0) {
         NSArray *indexes = [[toolCallFragments allKeys]
             sortedArrayUsingSelector:@selector(compare:)];
         NSMutableArray *completedCalls = [NSMutableArray array];
         unsigned int toolIndex;
+        BOOL malformedToolCall = NO;
+
         for (toolIndex = 0; toolIndex < [indexes count]; toolIndex++) {
             NSDictionary *fragment =
                 [toolCallFragments objectForKey:[indexes objectAtIndex:toolIndex]];
             NSString *identifier = [fragment objectForKey:@"id"];
             NSString *name = [fragment objectForKey:@"name"];
             NSString *arguments = [fragment objectForKey:@"arguments"];
+
             if ([identifier length] == 0) {
-                identifier = [NSString stringWithFormat:@"pantheon-tool-%u", toolIndex];
+                malformedToolCall = YES;
+                break;
             }
-            NSDictionary *function = [NSDictionary dictionaryWithObjectsAndKeys:
-                (name != nil ? name : @""), @"name",
-                (arguments != nil ? arguments : @""), @"arguments",
-                nil];
-            NSDictionary *call = [NSDictionary dictionaryWithObjectsAndKeys:
-                identifier, @"id",
-                @"function", @"type",
-                function, @"function",
-                nil];
-            [completedCalls addObject:call];
+
+            {
+                NSDictionary *function = [NSDictionary dictionaryWithObjectsAndKeys:
+                    (name != nil ? name : @""), @"name",
+                    (arguments != nil ? arguments : @""), @"arguments",
+                    nil];
+                NSDictionary *call = [NSDictionary dictionaryWithObjectsAndKeys:
+                    identifier, @"id",
+                    @"function", @"type",
+                    function, @"function",
+                    nil];
+                [completedCalls addObject:call];
+            }
         }
-        *outToolCalls = [[completedCalls copy] autorelease];
+
+        if (malformedToolCall) {
+            if (useTLS) [self closeTLSConnection:&tls];
+            GB1CloseSocketSafely(socketFD);
+            [gb1RequestLock unlock];
+            if (errorMessage != NULL) {
+                *errorMessage = @"Streaming tool call was missing its provider-supplied id";
+            }
+            return nil;
+        }
+
+        if (outToolCalls != NULL) {
+            *outToolCalls = [[completedCalls copy] autorelease];
+        }
     }
     if (outUsage != NULL && [usageResult count] > 0) {
         *outUsage = [[usageResult copy] autorelease];
     }
 
-    [self closeTLSConnection:&tls];
+    if (useTLS) [self closeTLSConnection:&tls];
     GB1CloseSocketSafely(socketFD);
     [gb1RequestLock unlock];
 
@@ -1157,6 +1417,7 @@ static void GB1CloseSocketSafely(int socketFD)
 {
     int socketFD;
     GB1TLSConnection tls;
+    BOOL useTLS;
     NSData *requestData;
     NSMutableData *responseData;
     unsigned char readBuffer[16384];
@@ -1180,11 +1441,13 @@ static void GB1CloseSocketSafely(int socketFD)
         return nil;
     }
     gb1ActiveSocketFD = socketFD;
+    memset(&tls, 0, sizeof tls);
+    useTLS = [self shouldUseTLSForSocket:socketFD port:port];
 
-    if (![self openTLSConnection:&tls
-                        socketFD:socketFD
-                            host:host
-                           error:errorMessage]) {
+    if (useTLS && ![self openTLSConnection:&tls
+                                socketFD:socketFD
+                                    host:host
+                                   error:errorMessage]) {
         GB1CloseSocketSafely(socketFD);
         return nil;
     }
@@ -1192,14 +1455,23 @@ static void GB1CloseSocketSafely(int socketFD)
     requestData = [self buildHTTPRequestWithMethod:method
                                               path:path
                                               host:host
+                                              port:port
+                                            useTLS:useTLS
                                       bearerAPIKey:apiKey
                                            headers:headers
                                           jsonBody:jsonData];
 
-    if (![self writeAllData:requestData TLSConnection:&tls error:errorMessage]) {
-        [self closeTLSConnection:&tls];
-        GB1CloseSocketSafely(socketFD);
-        return nil;
+    if (useTLS) {
+        if (![self writeAllData:requestData TLSConnection:&tls error:errorMessage]) {
+            [self closeTLSConnection:&tls];
+            GB1CloseSocketSafely(socketFD);
+            return nil;
+        }
+    } else {
+        if (![self writeAllData:requestData socketFD:socketFD error:errorMessage]) {
+            GB1CloseSocketSafely(socketFD);
+            return nil;
+        }
     }
 
     responseData = [NSMutableData data];
@@ -1209,18 +1481,26 @@ static void GB1CloseSocketSafely(int socketFD)
     while (!gb1CancellationRequested) {
         int bytesRead;
 
-        bytesRead = [self readFromTLSConnection:&tls
-                                         buffer:readBuffer
-                                         length:(int)sizeof readBuffer
-                                       cleanEOF:&cleanEOF
-                                          error:&readError];
+        if (useTLS) {
+            bytesRead = [self readFromTLSConnection:&tls
+                                             buffer:readBuffer
+                                             length:(int)sizeof readBuffer
+                                           cleanEOF:&cleanEOF
+                                              error:&readError];
+        } else {
+            bytesRead = [self readFromSocketFD:socketFD
+                                        buffer:readBuffer
+                                        length:(int)sizeof readBuffer
+                                      cleanEOF:&cleanEOF
+                                         error:&readError];
+        }
         if (bytesRead <= 0) {
             break;
         }
         [responseData appendBytes:readBuffer length:(unsigned int)bytesRead];
     }
 
-    [self closeTLSConnection:&tls];
+    if (useTLS) [self closeTLSConnection:&tls];
     GB1CloseSocketSafely(socketFD);
 
     if (gb1CancellationRequested) {
@@ -1409,6 +1689,8 @@ static void GB1CloseSocketSafely(int socketFD)
 + (NSData *)buildHTTPRequestWithMethod:(NSString *)method
                                   path:(NSString *)path
                                   host:(NSString *)host
+                                  port:(int)port
+                                useTLS:(BOOL)useTLS
                           bearerAPIKey:(NSString *)apiKey
                                headers:(NSDictionary *)headers
                               jsonBody:(NSData *)jsonBody
@@ -1418,7 +1700,8 @@ static void GB1CloseSocketSafely(int socketFD)
 
     header = [NSMutableString string];
     [header appendFormat:@"%@ %@ HTTP/1.1\r\n", method, path];
-    [header appendFormat:@"Host: %@\r\n", host];
+    [header appendFormat:@"Host: %@\r\n",
+        [self HTTPHostHeaderForHost:host port:port useTLS:useTLS]];
 
     if (apiKey != nil) {
         apiKey = [apiKey stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];

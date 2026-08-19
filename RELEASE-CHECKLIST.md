@@ -1,15 +1,21 @@
-# Pantheon 1.0 Release Checklist
+# Pantheon 1.1 Release Checklist
 
-Before making the GitHub repository/release public:
+Before publishing the GitHub update/release:
 
-- [x] Test the exact final build across the intended PowerPC/Mac OS X machine range, including a 500 MHz iBook G3 on Tiger.
-- [x] Confirm `Info.plist` reports version 1.0.
+- [x] Confirm `Info.plist` reports version 1.1.
+- [ ] Clean and build Release with the Mac OS X 10.4u SDK / 10.4 deployment target.
+- [x] Confirm the Release application executable is Universal `ppc + i386`.
+- [x] Confirm the bundled `libwolfssl.a` is Universal `ppc + i386` and matches the qualified archive hash.
+- [x] Runtime-smoke the Release Universal build on Intel Leopard.
+- [x] Runtime-smoke the Universal Release build on PowerPC G5; behaviour matched the prior PowerPC-only build.
+- [x] Verify unauthenticated Custom `/models` discovery over trusted-LAN HTTP.
+- [x] Verify a normal Custom Chat Completions request over trusted-LAN HTTP.
+- [ ] Confirm a normal HTTPS cloud-provider request still succeeds in the exact final 1.1 build.
 - [x] Confirm no API keys, Keychain exports or personal conversation data are present.
-- [x] Confirm `build/`, `.DS_Store` and Xcode per-user files are absent.
-- [x] Include the exact corresponding wolfSSL 5.7.6 source used for `libwolfssl.a` with the release/source distribution.
-- [x] Confirm the provenance of `cacert.pem` and retain the Mozilla/MPL 2.0 notice/licence.
-- [ ] Create GitHub tag `v1.0` from the exact source revision used to build the public binary.
-- [ ] Attach the compiled Pantheon application archive to the GitHub Release.
+- [x] Confirm `build/`, `.DS_Store` and Xcode per-user state are absent from the source payload.
+- [x] Retain the exact corresponding wolfSSL 5.7.6 source archive already present in the GitHub repository.
+- [x] Retain the Mozilla/MPL 2.0 CA-bundle notice/licence already present in the GitHub repository.
+- [ ] Update `SOURCE-SHA256SUMS.txt` from the exact source revision being published.
+- [ ] Create GitHub tag `v1.1` from the exact source revision used to build the public binary.
+- [ ] Attach the exact tested Pantheon 1.1 application archive to the GitHub Release.
 - [ ] Keep the source repository and release binary available together.
-
-- [x] Corresponding wolfSSL 5.7.6 source archive included (`Source Files/ThirdParty/wolfSSL/wolfssl-5.7.6-release.tar.gz`).

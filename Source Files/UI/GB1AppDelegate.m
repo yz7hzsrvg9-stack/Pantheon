@@ -470,6 +470,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (NSString *)cachedModelsDefaultsKeyForProvider:(NSString *)provider;
 - (NSString *)selectedModelDefaultsKeyForProvider:(NSString *)provider;
 - (NSString *)apiKeyForAIProvider:(NSString *)provider;
+- (BOOL)apiKeyIsOptionalForAIProvider:(NSString *)provider;
 - (void)actuallySendMessage:(NSString *)message apiKey:(NSString *)apiKey;
 - (BOOL)shouldOfferExternalKnowledgeForMessage:(NSString *)message;
 - (NSDictionary *)cachedExternalKnowledgeForCurrentConversation;
@@ -714,6 +715,17 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     return key;
 }
 
+/*
+ * Custom OpenAI-compatible endpoints may deliberately be unauthenticated
+ * (for example a trusted LAN-hosted model server).  Built-in Internet
+ * provider presets continue to require a stored credential.
+ */
+- (BOOL)apiKeyIsOptionalForAIProvider:(NSString *)provider
+{
+    provider = [self canonicalAIProviderName:provider];
+    return [provider isEqualToString:kPantheonProviderCustom];
+}
+
 - (NSDictionary *)configurationForAIProvider:(NSString *)provider
 {
     provider = [self canonicalAIProviderName:provider];
@@ -743,7 +755,16 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     NSString *host = [url host];
     if (host == nil) host = @"";
     NSNumber *portNumber = [url port];
-    int port = (portNumber != nil ? [portNumber intValue] : 443);
+    NSString *scheme = [url scheme];
+    int port;
+    if (portNumber != nil) {
+        port = [portNumber intValue];
+    } else if (scheme != nil &&
+               [scheme caseInsensitiveCompare:@"http"] == NSOrderedSame) {
+        port = 80;
+    } else {
+        port = 443;
+    }
     NSString *basePath = [url path];
     if (basePath == nil || [basePath length] == 0) basePath = @"";
     return [NSDictionary dictionaryWithObjectsAndKeys:
@@ -770,12 +791,22 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     if (savedCustomModel == nil) savedCustomModel = @"";
     [apiBaseURLField setStringValue:(custom ? savedCustomURL : [config objectForKey:@"baseURL"])];
     [customModelField setStringValue:(custom ? savedCustomModel : @"")];
-    [apiKeyLabel setStringValue:[NSString stringWithFormat:@"%@ API key:", provider]];
+    [apiKeyLabel setStringValue:(custom ?
+        @"Custom API key (optional):" :
+        [NSString stringWithFormat:@"%@ API key:", provider])];
     NSString *key = [self apiKeyForAIProvider:provider];
     [apiKeyField setStringValue:(key != nil ? key : @"")];
     [self populateModelPopup];
     [self populateConversationModelPopup];
-    [apiStatusLabel setStringValue:[NSString stringWithFormat:@"%@ uses Pantheon's OpenAI-compatible Chat Completions layer. Available features depend on the selected provider and model.", provider]];
+    if (custom) {
+        [apiStatusLabel setStringValue:
+            @"Custom uses Pantheon's OpenAI-compatible Chat Completions layer. "
+             "The API key may be left blank when the endpoint permits unauthenticated access."];
+    } else {
+        [apiStatusLabel setStringValue:[NSString stringWithFormat:
+            @"%@ uses Pantheon's OpenAI-compatible Chat Completions layer. "
+             "Available features depend on the selected provider and model.", provider]];
+    }
 }
 
 
@@ -2244,7 +2275,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     [saveButton setKeyEquivalent:@"\r"];
     [windowContentView addSubview:saveButton];
 
-    [self configureAccessibilityForControl:apiKeyField description:@"AI provider API key" help:@"Securely stored API key used to contact the selected AI provider."];
+    [self configureAccessibilityForControl:apiKeyField description:@"AI provider API key" help:@"Securely stored API key used to contact the selected AI provider. The key is optional for Custom endpoints that permit unauthenticated access."];
     [self configureAccessibilityForControl:customCACheckbox description:@"Use custom CA certificate bundle" help:@"Advanced setting. When selected, Pantheon uses only the PEM certificate bundle you explicitly choose instead of its bundled CA store."];
     [self configureAccessibilityForControl:chooseCustomCAButton description:@"Choose custom CA bundle" help:@"Select and validate a PEM certificate bundle for HTTPS trust."];
     [self configureAccessibilityForControl:customCAPathLabel description:@"Custom CA bundle path" help:@"Shows the external certificate bundle selected for custom HTTPS trust."];
@@ -2341,12 +2372,20 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     [chatFontSizeStepper setFloatValue:savedFontSize];
     [chatFontSizeField setStringValue:[NSString stringWithFormat:@"%.0f pt", savedFontSize]];
 
-    if (existingKey != nil && [existingKey length] > 0) {
+    BOOL apiKeyOptional =
+        [self apiKeyIsOptionalForAIProvider:selectedAIProvider];
+    if ((existingKey != nil && [existingKey length] > 0) ||
+        apiKeyOptional) {
         if (requestInFlight || modelDiscoveryInFlight) {
             [apiStatusLabel setStringValue:
                 @"Model refresh deferred while another network request is active."];
             [testConnectionButton setEnabled:NO];
         } else {
+            NSDictionary *providerConfig =
+                [self configurationForAIProvider:selectedAIProvider];
+            NSString *effectiveKey =
+                (existingKey != nil ? existingKey : @"");
+
             modelDiscoveryInFlight = YES;
             [testConnectionButton setEnabled:NO];
             [inputField setEnabled:NO];
@@ -2354,7 +2393,14 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
             [apiStatusLabel setStringValue:@"Refreshing available models…"];
 
             NSDictionary *context = [[NSDictionary alloc]
-                initWithObjectsAndKeys:existingKey, @"apiKey", nil];
+                initWithObjectsAndKeys:
+                    effectiveKey, @"apiKey",
+                    selectedAIProvider, @"provider",
+                    [providerConfig objectForKey:@"host"], @"host",
+                    [providerConfig objectForKey:@"port"], @"port",
+                    [providerConfig objectForKey:@"modelsPath"],
+                        @"modelsPath",
+                    nil];
 
             [NSThread detachNewThreadSelector:
                 @selector(performModelDiscoveryWithContext:)
@@ -2597,13 +2643,15 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
          * key, sending that message takes priority. Its successful request
          * proves the connection, and a manual refresh remains available.
          */
-        if (newKey != nil &&
-            [newKey length] > 0 &&
+        if (((newKey != nil && [newKey length] > 0) ||
+             [self apiKeyIsOptionalForAIProvider:selectedAIProvider]) &&
             pendingMessageAfterKeyEntry == nil &&
             !requestInFlight &&
             !modelDiscoveryInFlight) {
             NSDictionary *providerConfig =
                 [self configurationForAIProvider:selectedAIProvider];
+            NSString *effectiveKey =
+                (newKey != nil ? newKey : @"");
 
             modelDiscoveryInFlight = YES;
             [testConnectionButton setEnabled:NO];
@@ -2614,7 +2662,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 
             NSDictionary *discoveryContext = [[NSDictionary alloc]
                 initWithObjectsAndKeys:
-                    newKey, @"apiKey",
+                    effectiveKey, @"apiKey",
                     selectedAIProvider, @"provider",
                     [providerConfig objectForKey:@"host"], @"host",
                     [providerConfig objectForKey:@"port"], @"port",
@@ -2640,9 +2688,12 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
         pendingMessageAfterKeyEntry = nil;
 
         if (returnCode == NSOKButton) {
-            NSString *apiKey = [self apiKeyForAIProvider:[self selectedAIProvider]];
-            if (apiKey != nil && [apiKey length] > 0) {
-                [self actuallySendMessage:messageToSend apiKey:apiKey];
+            NSString *provider = [self selectedAIProvider];
+            NSString *apiKey = [self apiKeyForAIProvider:provider];
+            if ((apiKey != nil && [apiKey length] > 0) ||
+                [self apiKeyIsOptionalForAIProvider:provider]) {
+                [self actuallySendMessage:messageToSend
+                                   apiKey:(apiKey != nil ? apiKey : @"")];
             }
         }
 
@@ -2886,10 +2937,12 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 
     NSString *provider = [self selectedAIProvider];
     NSString *key = [self apiKeyForAIProvider:provider];
-    if (key == nil || [key length] == 0) {
+    if ((key == nil || [key length] == 0) &&
+        ![self apiKeyIsOptionalForAIProvider:provider]) {
         [self showPreferencesSheet];
         return;
     }
+    if (key == nil) key = @"";
     NSDictionary *config = [self configurationForAIProvider:provider];
     NSString *model = [self selectedModelIdentifier];
     if (model == nil) model = [config objectForKey:@"fallbackModel"];
@@ -2971,7 +3024,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
                 NSString *base64 = [item isKindOfClass:[NSDictionary class]] ? [item objectForKey:@"b64_json"] : nil;
                 if ([base64 isKindOfClass:[NSString class]]) imageData = GB1DataFromBase64String(base64);
                 if (imageData == nil && [item isKindOfClass:[NSDictionary class]] && [item objectForKey:@"url"] != nil) {
-                    notice = @"The provider returned an image URL. Pantheon 1.0 displays inline images returned as base64 PNG/JPEG data; URL-only image results are not downloaded automatically.";
+                    notice = @"The provider returned an image URL. Pantheon displays inline images returned as base64 PNG/JPEG data; URL-only image results are not downloaded automatically.";
                 }
             }
         }
@@ -3112,7 +3165,8 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     }
 
     NSString *apiKey = [self apiKeyForAIProvider:requestProvider];
-    if (apiKey == nil || [apiKey length] == 0) {
+    if ((apiKey == nil || [apiKey length] == 0) &&
+        ![self apiKeyIsOptionalForAIProvider:requestProvider]) {
         // No key yet -- remember what the user was trying to send
         // (input field is left untouched), and prompt for a key.
         [pendingMessageAfterKeyEntry release];
@@ -3120,6 +3174,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
         [self showPreferencesSheet];
         return;
     }
+    if (apiKey == nil) apiKey = @"";
 
     NSString *externalMode = [[NSUserDefaults standardUserDefaults] stringForKey:kGB1ExternalKnowledgeModeDefaultsKey];
     if ([externalMode isEqualToString:kGB1ExternalKnowledgeModeAskFirst] &&
@@ -4618,7 +4673,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
              "Use the topic list on the left to explore the app. Type in the Help search field to find a feature by name or description.\n\n"
              "QUICK START\n"
              "1. On the first launch, Pantheon opens Preferences automatically. On later launches it opens directly to chat.\n"
-             "2. Choose Anthropic, Google, Locai Labs, OpenAI or Custom, then enter that provider API key.\n"
+             "2. Choose Anthropic, Google, Locai Labs, OpenAI or Custom. Enter an API key when the endpoint requires one; Custom may be left blank for an unauthenticated trusted-LAN server.\n"
              "3. Click Save. Pantheon refreshes that provider model list automatically.\n"
              "4. Type a message in the field at the bottom of the main window.\n"
              "5. Press Return or click Send.\n\n"
@@ -4701,7 +4756,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
              "Pantheon accepts text-readable formats including plain text, RTF, Markdown, HTML, CSV, JSON, XML, YAML, configuration files, logs, source code, scripts and several common extensionless development files. Text is read locally and included with the prompt. The combined text-attachment limit is 250 KB.\n\n"
              "IMAGES AND PDF\n"
              "Pantheon supports JPEG, PNG and PDF attachments using OpenAI-compatible multimodal message formats. The combined JPEG/PNG/PDF limit is 4 MB per message. This hard limit is intended to preserve good performance and memory use on PowerPC Macs. Files can be selected with Add Files… or dragged directly onto the message field.\n\n"
-             "File > Generate Image from Prompt sends the current message-field text to the provider's OpenAI-compatible /images/generations endpoint. This is best-effort: provider/model support varies. Base64 PNG/JPEG results can be shown inline; generated image bytes are not stored in conversation history in Pantheon 1.0.\n\n"
+             "File > Generate Image from Prompt sends the current message-field text to the provider's OpenAI-compatible /images/generations endpoint. This is best-effort: provider/model support varies. Base64 PNG/JPEG results can be shown inline; generated image bytes are not stored in conversation history.\n\n"
              "Actual image and PDF support depends on the selected API provider and model. An API may describe itself as OpenAI-compatible while implementing only part of the protocol. Consult your provider's documentation for the input types supported by its models.\n\n"
              "PRIVACY\n"
              "JPEG, PNG and PDF data is used only for the request in which it is attached. Pantheon does not copy those files into its Application Support folder, does not store their bytes in conversation history, and does not retain their original file paths after the request. Reattach a file if a later question requires it again.\n\n"
@@ -4715,10 +4770,11 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 
         [NSDictionary dictionaryWithObjectsAndKeys:
             @"Models and Connection", @"title",
-            @"Open Preferences… to choose Anthropic, Google, Locai Labs, OpenAI or Custom, enter that provider API key and choose a default model.\n\n"
+            @"Open Preferences… to choose Anthropic, Google, Locai Labs, OpenAI or Custom, then choose a default model. Enter an API key when the endpoint requires one. Custom endpoints may leave the key blank when unauthenticated access is permitted.\n\n"
+             "Custom Base URLs may use HTTPS, or plain HTTP for a trusted local/LAN-hosted OpenAI-compatible server.\n\n"
              "Click Test / Refresh to verify the connection and retrieve the available model list.\n\n"
              "The model selector at the bottom-right of the chat area allows a particular conversation to use Automatic, the default model or a named model. The choice is saved with that conversation.\n\n"
-             "The API key is stored in the macOS Keychain.\n\n"
+             "When supplied, the API key is stored in the macOS Keychain.\n\n"
              "ANTHROPIC COMPATIBILITY\n"
              "Anthropic's OpenAI compatibility layer is intended primarily for testing and comparing Claude models rather than exposing every native Claude feature. Anthropic recommends its native Claude API for the full feature set, including native PDF processing, citations, thinking and prompt caching. The compatibility layer may also combine system/developer messages at the start of a conversation.", @"body",
             nil],
@@ -7251,12 +7307,17 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
         return;
     }
 
+    NSString *provider = [[aiProviderPopup selectedItem] title];
+    if (provider == nil) provider = [self selectedAIProvider];
+
     NSString *key = [[apiKeyField stringValue]
         stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (key == nil || [key length] == 0) {
+    if ((key == nil || [key length] == 0) &&
+        ![self apiKeyIsOptionalForAIProvider:provider]) {
         [apiStatusLabel setStringValue:@"Enter an API key first."];
         return;
     }
+    if (key == nil) key = @"";
 
     modelDiscoveryInFlight = YES;
     [testConnectionButton setEnabled:NO];
@@ -7264,9 +7325,6 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     [sendButton setEnabled:NO];
     [apiStatusLabel setStringValue:
         @"Testing connection and refreshing models…"];
-
-    NSString *provider = [[aiProviderPopup selectedItem] title];
-    if (provider == nil) provider = [self selectedAIProvider];
     if ([provider isEqualToString:kPantheonProviderCustom]) {
         NSString *customURL = [[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSString *customModel = [[customModelField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];

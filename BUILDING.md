@@ -1,52 +1,56 @@
-# Building Pantheon 1.0
+# Building Pantheon 1.1
 
-## Known development configuration
+## Qualified development configuration
 
-- PowerPC Mac
+- Mac OS X 10.5.8 Leopard development host
 - Xcode 3.1.4
+- GCC 4.0
 - Mac OS X 10.4u SDK
 - Deployment target: Mac OS X 10.4
 - Objective-C / AppKit
-- GCC 4.0
+- Release architectures: `ppc + i386`
 
-The checked-in Xcode project contains the Pantheon source and the PowerPC static wolfSSL library used by the tested build.
+The checked-in Xcode project contains the Pantheon source and a static Universal wolfSSL 5.7.6 library.
 
-## wolfSSL
-
-Pantheon 1.0 uses **wolfSSL 5.7.6**.
-
-The build script used for the PowerPC/Tiger library is:
-
-`Source Files/ThirdParty/Documentation/build-wolfssl-tiger.sh`
-
-It expects the official upstream archive named:
-
-`wolfssl-5.7.6-stable.tar.gz`
-
-The configuration used by the script includes static linking, TLS 1.3, SNI, ECC, AES-GCM, alternate certificate chains and SP math, with Tiger/PowerPC compiler flags.
-
-### Important source-distribution note
-
-The project snapshot originally supplied for this repository contains wolfSSL headers and `libwolfssl.a`, but not the complete upstream wolfSSL 5.7.6 source archive. If you distribute the Pantheon binary using the GPL-licensed wolfSSL build, include the exact corresponding wolfSSL 5.7.6 source used to make the library (or otherwise satisfy the GPL's corresponding-source requirements).
-
-For the cleanest release, place the unmodified official archive alongside the build script or publish it as an accompanying source asset for the same release.
-
-Upstream tag: `v5.7.6-stable` in the wolfSSL/wolfssl GitHub repository.
-
-## Build
+## Xcode build
 
 1. Open `Pantheon.xcodeproj` in Xcode 3.1.4.
-2. Confirm the active SDK is Mac OS X 10.4u and architecture is PowerPC.
-3. Clean all targets.
-4. Build the application.
+2. Confirm the SDK is Mac OS X 10.4u and deployment target is 10.4.
+3. For Release, confirm architectures are `ppc` and `i386` and `ONLY_ACTIVE_ARCH = NO`.
+4. Clean all targets.
+5. Build the application.
+6. Verify the Release executable is a Universal `ppc + i386` binary before distribution.
 
-No API credentials are required to compile Pantheon. Credentials are entered by the end user at runtime and stored using the Keychain.
+Debug configurations may build only the active architecture for development convenience.
 
-### wolfSSL source archive
+No API credentials are required to compile Pantheon. Credentials are entered at runtime and stored using the Keychain. Custom endpoints may operate without a key when the server permits unauthenticated access.
 
-The complete wolfSSL 5.7.6 upstream source archive is included at:
+## wolfSSL 5.7.6
+
+The production archive is:
+
+`Source Files/ThirdParty/Lib/libwolfssl.a`
+
+Pantheon 1.1 qualified Universal archive SHA-256:
+
+`641382fe3ac1421bafd8f8131d510b0a51447d6779502f5fe74b8cfff1fd1dc0`
+
+The qualified Tiger-SDK i386 slice SHA-256 is:
+
+`393bdfe4d031b53e6324995030c22069082b72cb79deb40989501b8cdacf2158`
+
+The PowerPC slice is the previously qualified Tiger-compatible Pantheon wolfSSL build. Architecture-specific generated wolfSSL options are retained as `options-ppc.h` and `options-i386.h`, selected by the checked-in wrapper `options.h`.
+
+Detailed build/qualification evidence is retained under:
+
+`Source Files/ThirdParty/wolfssl/Testing/`
+
+The disposable configured wolfSSL working tree and install stage are deliberately not committed.
+
+## Corresponding wolfSSL source
+
+The existing GitHub repository contains the complete wolfSSL 5.7.6 corresponding-source archive at:
 
 `Source Files/ThirdParty/wolfSSL/wolfssl-5.7.6-release.tar.gz`
 
-This matches the 5.7.6 version identified by the bundled wolfSSL headers and
-the Tiger build configuration.
+**Retain that archive when applying the Pantheon 1.1 update.** It is intentionally not duplicated in this cleaned development-tree payload.

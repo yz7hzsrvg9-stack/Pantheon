@@ -1,23 +1,19 @@
-# Xcode build products
+# macOS Finder metadata
+.DS_Store
+__MACOSX/
+
+# Xcode build output
 build/
 DerivedData/
 
 # Xcode per-user state
 *.pbxuser
 *.mode1v3
-*.mode2v3
 *.perspectivev3
+*.xcuserstate
 xcuserdata/
 
-# macOS metadata
-.DS_Store
-._*
-
-# Editor/temp files
+# Editor/temporary files
 *~
 *.swp
-
-# Runtime/user data — never commit credentials or conversations
-*.keychain
-conversations.plist
-*.penc
+*.tmp

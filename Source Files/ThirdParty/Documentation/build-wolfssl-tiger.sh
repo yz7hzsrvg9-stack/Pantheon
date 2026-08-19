@@ -2,7 +2,7 @@
 
 set -e
 
-DESKTOP="/Users/user/Desktop"
+DESKTOP="${HOME}/Desktop"
 ARCHIVE="$DESKTOP/wolfssl-5.7.6-stable.tar.gz"
 WORK="$DESKTOP/wolfssl-tiger-build"
 SRC="$WORK/src"

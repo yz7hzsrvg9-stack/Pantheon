@@ -13,6 +13,7 @@
 		D33E270A302548A6004F12C8 /* KeychainManager.m in Sources */ = {isa = PBXBuildFile; fileRef = D33E2709302548A6004F12C8 /* KeychainManager.m */; };
 		D33E2716302548E3004F12C8 /* GB1BubbleTextView.m in Sources */ = {isa = PBXBuildFile; fileRef = D33E2714302548E3004F12C8 /* GB1BubbleTextView.m */; };
 		D35784FD3025530E009B2139 /* Pantheon.icns in Resources */ = {isa = PBXBuildFile; fileRef = D35784FC3025530E009B2139 /* Pantheon.icns */; };
+		D37810E13028B595002E4220 /* GB1AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = D37810E03028B594002E4220 /* GB1AppDelegate.m */; };
 		D37AF58730176DF9004C807E /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = D37AF58630176DF9004C807E /* main.m */; };
 		D37B0B0D302295DD00EE3180 /* GB1ExternalKnowledge.m in Sources */ = {isa = PBXBuildFile; fileRef = D37B0B0C302295DD00EE3180 /* GB1ExternalKnowledge.m */; };
 		D37B9CD13025363200D1085C /* cacert.pem in Resources */ = {isa = PBXBuildFile; fileRef = D37B9CD03025363200D1085C /* cacert.pem */; };
@@ -25,7 +26,6 @@
 		D3862A453017A9D6002FF8B2 /* GB1SearchField.m in Sources */ = {isa = PBXBuildFile; fileRef = D3862A443017A9D6002FF8B2 /* GB1SearchField.m */; };
 		D3862A4E3017AB5C002FF8B2 /* GB1BackgroundView.m in Sources */ = {isa = PBXBuildFile; fileRef = D3862A4D3017AB5C002FF8B2 /* GB1BackgroundView.m */; };
 		D387407F30154A0400B1A336 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = D387407E30154A0400B1A336 /* Security.framework */; };
-		D389077F3027AA6400E60199 /* GB1AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = D389077E3027AA6400E60199 /* GB1AppDelegate.m */; };
 		D39D58E6301649CD00DC99FA /* libcrypto.0.9.7.dylib in Frameworks */ = {isa = PBXBuildFile; fileRef = D39D58E5301649CD00DC99FA /* libcrypto.0.9.7.dylib */; };
 /* End PBXBuildFile section */
 
@@ -46,7 +46,10 @@
 		D33E2714302548E3004F12C8 /* GB1BubbleTextView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1BubbleTextView.m; path = "Source Files/UI/GB1BubbleTextView.m"; sourceTree = "<group>"; };
 		D347A5173027A1D60095052C /* GB1Network.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GB1Network.h; path = "Source Files/Networking/GB1Network.h"; sourceTree = "<group>"; };
 		D35784FC3025530E009B2139 /* Pantheon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = Pantheon.icns; path = "Source Files/UI/Pantheon.icns"; sourceTree = "<group>"; };
+		D37810E03028B594002E4220 /* GB1AppDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1AppDelegate.m; path = "Source Files/UI/GB1AppDelegate.m"; sourceTree = "<group>"; };
 		D37AF58630176DF9004C807E /* main.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = main.m; path = "Source Files/UI/main.m"; sourceTree = "<group>"; };
+		D37AF5D4301782B0004C807E /* GB1LogoView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GB1LogoView.h; path = "Source Files/LogoView/GB1LogoView.h"; sourceTree = "<group>"; };
+		D37AF5D5301782B0004C807E /* GB1LogoView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1LogoView.m; path = "Source Files/LogoView/GB1LogoView.m"; sourceTree = "<group>"; };
 		D37B0B0B302295DD00EE3180 /* GB1ExternalKnowledge.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GB1ExternalKnowledge.h; path = "Source Files/External/GB1ExternalKnowledge.h"; sourceTree = "<group>"; };
 		D37B0B0C302295DD00EE3180 /* GB1ExternalKnowledge.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1ExternalKnowledge.m; path = "Source Files/External/GB1ExternalKnowledge.m"; sourceTree = "<group>"; };
 		D37B9CD03025363200D1085C /* cacert.pem */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text; name = cacert.pem; path = "Source Files/ThirdParty/Resources/cacert.pem"; sourceTree = "<group>"; };
@@ -66,7 +69,6 @@
 		D3862A4C3017AB5C002FF8B2 /* GB1BackgroundView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GB1BackgroundView.h; path = "Source Files/Search/GB1BackgroundView.h"; sourceTree = "<group>"; };
 		D3862A4D3017AB5C002FF8B2 /* GB1BackgroundView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1BackgroundView.m; path = "Source Files/Search/GB1BackgroundView.m"; sourceTree = "<group>"; };
 		D387407E30154A0400B1A336 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = /System/Library/Frameworks/Security.framework; sourceTree = "<absolute>"; };
-		D389077E3027AA6400E60199 /* GB1AppDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1AppDelegate.m; path = "Source Files/UI/GB1AppDelegate.m"; sourceTree = "<group>"; };
 		D39D58E5301649CD00DC99FA /* libcrypto.0.9.7.dylib */ = {isa = PBXFileReference; lastKnownFileType = "compiled.mach-o.dylib"; name = libcrypto.0.9.7.dylib; path = /usr/lib/libcrypto.0.9.7.dylib; sourceTree = "<absolute>"; };
 /* End PBXFileReference section */
 
@@ -121,7 +123,7 @@
 		29B97314FDCFA39411CA2CEA /* Pantheon */ = {
 			isa = PBXGroup;
 			children = (
-				D389077E3027AA6400E60199 /* GB1AppDelegate.m */,
+				D37810E03028B594002E4220 /* GB1AppDelegate.m */,
 				D37C65983027A65C001BD174 /* GB1Network.m */,
 				D347A5173027A1D60095052C /* GB1Network.h */,
 				D37DF4EE30279EEC001C5356 /* GB1MarkdownRenderer.h */,
@@ -146,6 +148,8 @@
 				D3862A4D3017AB5C002FF8B2 /* GB1BackgroundView.m */,
 				D3862A443017A9D6002FF8B2 /* GB1SearchField.m */,
 				D3862A3F3017A8CF002FF8B2 /* GB1SearchField.h */,
+				D37AF5D4301782B0004C807E /* GB1LogoView.h */,
+				D37AF5D5301782B0004C807E /* GB1LogoView.m */,
 				D37AF58630176DF9004C807E /* main.m */,
 				080E96DDFE201D6D7F000001 /* Classes */,
 				29B97315FDCFA39411CA2CEA /* Other Sources */,
@@ -254,7 +258,7 @@
 				D37DF4ED30279EDD001C5356 /* GB1JSON.m in Sources */,
 				D37DF4F030279EEC001C5356 /* GB1MarkdownRenderer.m in Sources */,
 				D37C65993027A65C001BD174 /* GB1Network.m in Sources */,
-				D389077F3027AA6400E60199 /* GB1AppDelegate.m in Sources */,
+				D37810E13028B595002E4220 /* GB1AppDelegate.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -284,11 +288,13 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ARCHS = ppc;
+				ARCHS = (
+					ppc,
+					i386,
+				);
 				COPY_PHASE_STRIP = NO;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_ENABLE_FIX_AND_CONTINUE = YES;
-				GCC_MODEL_TUNING = G5;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = Pantheon_Prefix.pch;
@@ -302,10 +308,11 @@
 					"\"$(SRCROOT)/Source Files/Networking\"",
 					"\"$(SRCROOT)/Source Files/ThirdParty/Lib\"",
 				);
-				OTHER_CFLAGS = "-mcpu=7400";
+				MACOSX_DEPLOYMENT_TARGET = 10.4;
+				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = Pantheon;
 				SDKROOT = macosx10.4;
-				VALID_ARCHS = ppc;
+				VALID_ARCHS = "ppc i386";
 			};
 			name = Debug;
 		};
@@ -313,9 +320,11 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
-				ARCHS = ppc;
+				ARCHS = (
+					ppc,
+					i386,
+				);
 				DEBUG_INFORMATION_FORMAT = dwarf;
-				GCC_MODEL_TUNING = G5;
 				GCC_PRECOMPILE_PREFIX_HEADER = YES;
 				GCC_PREFIX_HEADER = Pantheon_Prefix.pch;
 				HEADER_SEARCH_PATHS = (
@@ -329,10 +338,11 @@
 					"\"$(SRCROOT)/Source Files/Networking\"",
 					"\"$(SRCROOT)/Source Files/ThirdParty/Lib\"",
 				);
-				ONLY_ACTIVE_ARCH = YES;
+				MACOSX_DEPLOYMENT_TARGET = 10.4;
+				ONLY_ACTIVE_ARCH = NO;
 				PRODUCT_NAME = Pantheon;
 				SDKROOT = macosx10.4;
-				VALID_ARCHS = ppc;
+				VALID_ARCHS = "ppc i386";
 			};
 			name = Release;
 		};
@@ -340,17 +350,18 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = (
-					"-arch",
 					ppc,
+					i386,
 				);
 				GCC_C_LANGUAGE_STANDARD = c99;
 				GCC_OPTIMIZATION_LEVEL = 0;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 10.4;
 				ONLY_ACTIVE_ARCH = YES;
 				PREBINDING = NO;
 				SDKROOT = macosx10.4;
-				VALID_ARCHS = "pc7400 ppc970 ppc";
+				VALID_ARCHS = "ppc i386";
 			};
 			name = Debug;
 		};
@@ -358,8 +369,8 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ARCHS = (
-					"-arch",
 					ppc,
+					i386,
 				);
 				GCC_C_LANGUAGE_STANDARD = c99;
 				GCC_WARN_ABOUT_RETURN_TYPE = YES;
@@ -367,9 +378,11 @@
 				HEADER_SEARCH_PATHS = (
 					"\"$(SRCROOT)/Source Files/ThirdParty\"",
 				);
+				MACOSX_DEPLOYMENT_TARGET = 10.4;
+				ONLY_ACTIVE_ARCH = NO;
 				PREBINDING = NO;
 				SDKROOT = macosx10.4;
-				VALID_ARCHS = "ppc970 ppc7400 ppc";
+				VALID_ARCHS = "ppc i386";
 			};
 			name = Release;
 		};

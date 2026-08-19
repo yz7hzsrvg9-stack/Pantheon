@@ -1,0 +1,26 @@
+PANTHEON 1.1 — GITHUB UPDATE NOTES
+==================================
+
+This folder is a cleaned update payload derived from the exact Pantheon development tree supplied on 19 August 2026.
+
+IMPORTANT: apply it to the existing Pantheon GitHub repository; do not delete repository-only compliance/reference assets merely because they are not duplicated in this payload.
+
+RETAIN FROM THE EXISTING GITHUB REPOSITORY
+------------------------------------------
+- Screenshots/
+- Pantheon_Tiger_Technical_Capability_Reference_LOCKED.md (historical 1.0 reference)
+- Source Files/ThirdParty/wolfSSL/wolfssl-5.7.6-release.tar.gz
+- Source Files/ThirdParty/Licenses/MPL-2.0.txt
+- any other licence/compliance files already present unless deliberately replaced
+
+DELETE FROM THE GITHUB REPOSITORY IF PRESENT
+--------------------------------------------
+- version.plist (unused Xcode template metadata; not referenced by the project)
+- PantheonServices-InfoPlist-Additions.plist (unused duplicate fragment; Services are already in Info.plist)
+- build/
+- .DS_Store
+- Xcode per-user files (*.pbxuser, *.mode1v3, *.perspectivev3, xcuserdata)
+
+VERSION
+-------
+The source in this payload is marked Pantheon 1.1 in Info.plist and CHANGELOG.md. The Universal Release has now been runtime-smoked successfully on Intel Leopard and on a PowerPC G5. The source update is ready to publish as Pantheon 1.1.
