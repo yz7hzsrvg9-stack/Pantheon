@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0 — candidate, not yet qualified on native hardware
+
+Everything new is optional. With no new choice made, every request a 1.1 user sends is the same as in 1.1, and existing conversations and settings are read unchanged (new information is stored as extra keys that 1.1 ignores; no migration).
+
+- **Minerva**, the optional local AI (a separate app): a Minerva provider in Preferences, at `http://localhost:8642/v1` by default and editable for a Minerva on another Mac. Pantheon recognises Minerva only through its own `/models` entries (`owned_by: "minerva"`), for the Minerva provider or a Custom endpoint, and adapts to the features Minerva lists. For Minerva only: a conversation ID with each request (Minerva's saved conversation state), reading progress in the status line, the Mac's date and time saved with each message, chat only (attachments refused where Minerva does not take them; no image generation), a bounded context with a notice when older messages are left out, and a short External Knowledge wrapper with the disagreement sentence and no model call to write the search query.
+- **Patience with Minerva**: for Minerva requests only, Pantheon now waits up to 5 minutes for data instead of 12 seconds, as an older Mac can be silent for a while as it reads a long prompt. Stop still ends a request at once. Every other provider and server keeps 1.1's limits.
+- **Locai Labs** now uses its new address, `https://api.locai.computer/v1`.
+- **Tavily for Minerva**: `include_answer: "basic"`, at most three results, no page text. Tavily's answer is shown at once, credited to Tavily with its source links, and Minerva receives only that answer and the source list. Other search services are cut to about 300 tokens for Minerva. Cloud models keep 1.1's search behaviour.
+- **Edit Previous Message** (Command–Option–E, Esc cancels) and **Regenerate Reply** (Command–Option–R), for every provider. Sending an edit replaces that message and everything after it. A failed or stopped regeneration keeps the previous reply.
+- **Long conversations**: a one-time notice, and **Continue from a Summary**, which opens a new conversation with a summary written by the same model (one request, made only when chosen). The original conversation is not changed.
+- **Reasoning level** per provider and model (Conversation > Reasoning), sent as `reasoning_effort` only when chosen. If a model rejects it, Pantheon retries without it, says so, and returns that model to Model Default.
+- **Tokens and costs**: the status line shows the provider and model, the last reply's measured tokens and the conversation's total; the tooltip gives cached tokens, Minerva's timings and web-search counts. Costs come only from prices the user enters (Conversation > Model Prices…); blank means unknown, never zero.
+- **Help**: new topics for Minerva, editing and regenerating, long conversations, reasoning level, and tokens and costs.
+- **New Dock icon** with transparency (all classic icon sizes, 16 to 512 pixels, as in 1.1), built from `Source Files/Artwork/Pantheon-Icon.png` by `Source Files/Artwork/make-icns.m`.
+- **Landscape About window** with the new artwork, replacing the standard About panel.
+
 ## 1.1 — 2026-08-19
 
 Universal/Tiger and local-endpoint update:

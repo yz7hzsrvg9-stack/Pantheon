@@ -92,4 +92,12 @@
 
 + (void)cancelCurrentRequest;
 
+/*
+ * Pantheon 2: while set on the calling thread, a connection to a server on
+ * this Mac or the local network waits up to 5 minutes for data instead of
+ * 12 seconds. Pantheon sets it only around a request to Minerva; every other
+ * request keeps 1.1's limits.
+ */
++ (void)setPatientLocalReceiveForCurrentThread:(BOOL)patient;
+
 @end

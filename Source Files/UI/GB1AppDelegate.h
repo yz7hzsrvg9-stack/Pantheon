@@ -210,6 +210,22 @@
     NSLock *streamingBufferLock;
     NSMutableString *pendingStreamingText;
     NSTimer *streamingDrainTimer;
+
+    // --- Pantheon 2 ---
+    // Landscape About window, built lazily.
+    NSWindow *aboutWindow;
+
+    // Edit and Resend: index into conversationHistory of the user message
+    // being edited, or -1. Nothing is removed until the edit is sent.
+    int editingMessageIndex;
+    NSString *editingSavedInput;
+
+    // Model Prices sheet (user-entered prices; blank means unknown).
+    NSWindow *pricesSheet;
+    NSTextField *pricesModelLabel;
+    NSTextField *pricesInputField;
+    NSTextField *pricesOutputField;
+    NSTextField *pricesCurrencyField;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;

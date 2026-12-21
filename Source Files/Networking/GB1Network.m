@@ -877,7 +877,23 @@ static void GB1CloseSocketSafely(int socketFD)
             id usage = [(NSDictionary *)parsed objectForKey:@"usage"];
             if ([usage isKindOfClass:[NSDictionary class]] && usageResult != nil) {
                 [usageResult setDictionary:(NSDictionary *)usage];
+                /* Pantheon 2: Minerva's timing figures arrive beside usage. */
+                id minervaStats = [(NSDictionary *)parsed objectForKey:@"minerva"];
+                if ([minervaStats isKindOfClass:[NSDictionary class]]) {
+                    [usageResult setObject:minervaStats forKey:@"minerva"];
+                }
             }
+        }
+
+        /*
+         * Pantheon 2: Minerva's prompt-reading progress, sent only when the
+         * request asked for it. Other servers never send this object.
+         */
+        if ([[(NSDictionary *)parsed objectForKey:@"object"] isEqual:@"minerva.progress"]) {
+            if (target != nil && [target respondsToSelector:@selector(streamingProgress:)]) {
+                [target performSelector:@selector(streamingProgress:) withObject:parsed];
+            }
+            continue;
         }
 
         choices = [(NSDictionary *)parsed objectForKey:@"choices"];
@@ -1370,6 +1386,18 @@ static void GB1CloseSocketSafely(int socketFD)
     return [[fullReply copy] autorelease];
 }
 
++ (void)setPatientLocalReceiveForCurrentThread:(BOOL)patient
+{
+    NSMutableDictionary *threadDictionary = [[NSThread currentThread] threadDictionary];
+
+    if (patient) {
+        [threadDictionary setObject:[NSNumber numberWithBool:YES]
+                             forKey:@"GB1PatientLocalReceive"];
+    } else {
+        [threadDictionary removeObjectForKey:@"GB1PatientLocalReceive"];
+    }
+}
+
 + (void)cancelCurrentRequest
 {
     gb1CancellationRequested = 1;
@@ -1646,16 +1674,34 @@ static void GB1CloseSocketSafely(int socketFD)
 
                 if (connectResult == 0) {
                     struct timeval ioTimeout;
+                    struct timeval receiveTimeout;
 
                     ioTimeout.tv_sec =
                         ([host isEqualToString:@"en.wikipedia.org"] ? 30 : 12);
                     ioTimeout.tv_usec = 0;
 
+                    /*
+                     * Pantheon 2: Minerva may be silent for longer while it
+                     * reads a long prompt on an older Mac (it reports after
+                     * each 64-token batch, about 20 s apart on a Power Mac
+                     * G5). Only for a Minerva request (flagged on this
+                     * thread) to a server on this Mac or the local network,
+                     * wait up to 5 minutes for data. Stop is unaffected: it
+                     * shuts the socket down at once. Every other request
+                     * keeps 1.1's limits.
+                     */
+                    receiveTimeout = ioTimeout;
+                    if ([[[[NSThread currentThread] threadDictionary]
+                            objectForKey:@"GB1PatientLocalReceive"] boolValue] &&
+                        [self socketPeerIsTrustedLocal:socketFD]) {
+                        receiveTimeout.tv_sec = 300;
+                    }
+
                     setsockopt(socketFD,
                                SOL_SOCKET,
                                SO_RCVTIMEO,
-                               &ioTimeout,
-                               sizeof ioTimeout);
+                               &receiveTimeout,
+                               sizeof receiveTimeout);
                     setsockopt(socketFD,
                                SOL_SOCKET,
                                SO_SNDTIMEO,

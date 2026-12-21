@@ -13,6 +13,7 @@
 		D33E270A302548A6004F12C8 /* KeychainManager.m in Sources */ = {isa = PBXBuildFile; fileRef = D33E2709302548A6004F12C8 /* KeychainManager.m */; };
 		D33E2716302548E3004F12C8 /* GB1BubbleTextView.m in Sources */ = {isa = PBXBuildFile; fileRef = D33E2714302548E3004F12C8 /* GB1BubbleTextView.m */; };
 		D35784FD3025530E009B2139 /* Pantheon.icns in Resources */ = {isa = PBXBuildFile; fileRef = D35784FC3025530E009B2139 /* Pantheon.icns */; };
+		D3A1B2C33025700000000002 /* About-Artwork.png in Resources */ = {isa = PBXBuildFile; fileRef = D3A1B2C33025700000000001 /* About-Artwork.png */; };
 		D37810E13028B595002E4220 /* GB1AppDelegate.m in Sources */ = {isa = PBXBuildFile; fileRef = D37810E03028B594002E4220 /* GB1AppDelegate.m */; };
 		D37AF58730176DF9004C807E /* main.m in Sources */ = {isa = PBXBuildFile; fileRef = D37AF58630176DF9004C807E /* main.m */; };
 		D37B0B0D302295DD00EE3180 /* GB1ExternalKnowledge.m in Sources */ = {isa = PBXBuildFile; fileRef = D37B0B0C302295DD00EE3180 /* GB1ExternalKnowledge.m */; };
@@ -45,6 +46,7 @@
 		D33E2713302548E3004F12C8 /* GB1BubbleTextView.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GB1BubbleTextView.h; path = "Source Files/UI/GB1BubbleTextView.h"; sourceTree = "<group>"; };
 		D33E2714302548E3004F12C8 /* GB1BubbleTextView.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1BubbleTextView.m; path = "Source Files/UI/GB1BubbleTextView.m"; sourceTree = "<group>"; };
 		D347A5173027A1D60095052C /* GB1Network.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = GB1Network.h; path = "Source Files/Networking/GB1Network.h"; sourceTree = "<group>"; };
+		D3A1B2C33025700000000001 /* About-Artwork.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "About-Artwork.png"; path = "Source Files/Artwork/About-Artwork.png"; sourceTree = "<group>"; };
 		D35784FC3025530E009B2139 /* Pantheon.icns */ = {isa = PBXFileReference; lastKnownFileType = image.icns; name = Pantheon.icns; path = "Source Files/UI/Pantheon.icns"; sourceTree = "<group>"; };
 		D37810E03028B594002E4220 /* GB1AppDelegate.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = GB1AppDelegate.m; path = "Source Files/UI/GB1AppDelegate.m"; sourceTree = "<group>"; };
 		D37AF58630176DF9004C807E /* main.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; name = main.m; path = "Source Files/UI/main.m"; sourceTree = "<group>"; };
@@ -136,6 +138,7 @@
 				D37FC7A7302706FD00C70504 /* AppLockManager.m */,
 				D37FC77F302705C700C70504 /* GB1AppDelegate.h */,
 				D35784FC3025530E009B2139 /* Pantheon.icns */,
+				D3A1B2C33025700000000001 /* About-Artwork.png */,
 				D33E2713302548E3004F12C8 /* GB1BubbleTextView.h */,
 				D33E2714302548E3004F12C8 /* GB1BubbleTextView.m */,
 				D33E2708302548A6004F12C8 /* KeychainManager.h */,
@@ -237,6 +240,7 @@
 				1DDD58160DA1D0A300B32029 /* MainMenu.xib in Resources */,
 				D37B9CD13025363200D1085C /* cacert.pem in Resources */,
 				D35784FD3025530E009B2139 /* Pantheon.icns in Resources */,
+				D3A1B2C33025700000000002 /* About-Artwork.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

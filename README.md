@@ -8,6 +8,8 @@ It is written in Objective-C/AppKit and is intentionally built without WebKit, E
 
 Current release: **Pantheon 1.1**
 
+In development: **Pantheon 2.0** (this branch). It adds optional local AI through Minerva, Edit and Resend, Regenerate, long-conversation help, reasoning levels, and token and cost totals. It has not yet been built with Xcode 3.1.4 or run on the qualification Macs; see `CHANGELOG.md` and `docs/Pantheon-2-Qualification-Checklist.md`.
+
 Pantheon 1.1 is a 32-bit Universal application (`ppc + i386`) built with Xcode 3.1.4 against the Mac OS X 10.4u SDK with a Mac OS X 10.4 deployment target. The Release Universal build has been runtime-qualified on both Intel Leopard and a PowerPC G5, where it behaved exactly as the prior PowerPC-only build. Pantheon 1.0 also established the PowerPC/Tiger runtime baseline across G3, G4 and G5 systems, including a 500 MHz iBook G3 with 640 MB RAM on Mac OS X 10.4.11 Tiger.
 
 ## Providers
@@ -19,6 +21,7 @@ Pantheon includes presets for:
 - Locai Labs
 - OpenAI
 - Custom OpenAI-compatible endpoints
+- Minerva, the optional local AI (2.0; a separate app for Mac OS X 10.5 or later on a Power Mac G5 or Core 2 Duo Mac)
 
 Actual features vary by provider and model.
 
@@ -43,6 +46,10 @@ Custom endpoints may use HTTPS or trusted-LAN HTTP. The Custom API key is option
 - Native BSD-socket networking with wolfSSL HTTPS
 - Trusted-LAN plain HTTP for Custom OpenAI-compatible endpoints
 - Dynamic `/models` discovery
+- Edit and Resend, and Regenerate (2.0)
+- Continue a long conversation from a summary (2.0)
+- Reasoning level per model, sent only when chosen (2.0)
+- Token totals, and costs from prices you enter (2.0)
 
 ## Building
 

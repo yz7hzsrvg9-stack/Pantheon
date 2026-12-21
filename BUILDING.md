@@ -54,3 +54,13 @@ The existing GitHub repository contains the complete wolfSSL 5.7.6 corresponding
 `Source Files/ThirdParty/wolfSSL/wolfssl-5.7.6-release.tar.gz`
 
 **Retain that archive when applying the Pantheon 1.1 update.** It is intentionally not duplicated in this cleaned development-tree payload.
+
+## The Dock icon (Pantheon 2.0)
+
+`Source Files/UI/Pantheon.icns` is built from `Source Files/Artwork/Pantheon-Icon.png` (a square PNG with transparency) by `Source Files/Artwork/make-icns.m`, Minerva's icon tool. It writes the classic icon types Tiger reads (16, 32, 48 and 128 pixels with 8-bit masks) plus 256 and 512 pixels for Leopard. It runs on a current Mac:
+
+    clang -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics \
+          -o make-icns "Source Files/Artwork/make-icns.m"
+    ./make-icns "Source Files/Artwork/Pantheon-Icon.png" "Source Files/UI/Pantheon.icns"
+
+The same file is copied to `Source Files/Artwork/Pantheon.icns`. The About window's artwork is `Source Files/Artwork/About-Artwork.png` (400 pixels wide), included in the project's Resources.

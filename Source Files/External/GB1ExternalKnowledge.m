@@ -27,6 +27,7 @@ static NSArray *gb1ExternalKnowledgeSignals = nil;
 + (NSDictionary *)exaResultForQuery:(NSString *)query apiKey:(NSString *)apiKey error:(NSString **)errorMessage;
 + (NSDictionary *)linkupResultForQuery:(NSString *)query apiKey:(NSString *)apiKey error:(NSString **)errorMessage;
 + (NSDictionary *)tavilyResultForQuery:(NSString *)query apiKey:(NSString *)apiKey error:(NSString **)errorMessage;
++ (NSDictionary *)tavilyAnswerForQuery:(NSString *)query apiKey:(NSString *)apiKey error:(NSString **)errorMessage;
 + (NSDictionary *)normalisedResultWithProvider:(NSString *)provider query:(NSString *)query items:(NSArray *)items titleKey:(NSString *)titleKey urlKey:(NSString *)urlKey contentKey:(NSString *)contentKey;
 + (NSDictionary *)mediaWikiResultForQuery:(NSString *)query error:(NSString **)errorMessage;
 + (NSDictionary *)duckDuckGoResultForQuery:(NSString *)query error:(NSString **)errorMessage;
@@ -114,6 +115,107 @@ static NSArray *gb1ExternalKnowledgeSignals = nil;
         else *errorMessage = (providerError != nil ? providerError : @"No useful external information was found.");
     }
     return nil;
+}
+
+/*
+ * About 1,200 characters is about 300 tokens: roughly 90 seconds of reading
+ * for Minerva on a Power Mac G5 (measured at about 3.3 tokens a second),
+ * against about 15 minutes for the full 12,000-character context.
+ */
+#define kGB1ConciseContextCharacters 1200
+
++ (NSDictionary *)retrieveConciseForQuery:(NSString *)query
+                           searchProvider:(NSString *)searchProvider
+                              searchAPIKey:(NSString *)searchAPIKey
+                           progressTarget:(id)progressTarget
+                                 selector:(SEL)progressSelector
+                                    error:(NSString **)errorMessage
+{
+    NSDictionary *result = nil;
+    NSString *context;
+
+    if (errorMessage != NULL) *errorMessage = nil;
+    if (query == nil || [query length] == 0) return nil;
+
+    if ([searchProvider isEqualToString:@"Tavily"] && searchAPIKey != nil && [searchAPIKey length] > 0) {
+        NSString *tavilyError = nil;
+        [self notifyTarget:progressTarget selector:progressSelector text:@"Pantheon: Searching Tavily..."];
+        result = [self tavilyAnswerForQuery:query apiKey:searchAPIKey error:&tavilyError];
+        if (result != nil) return result;
+        if (tavilyError != nil &&
+            ([tavilyError rangeOfString:@"HTTP 401"].location != NSNotFound ||
+             [tavilyError rangeOfString:@"HTTP 403"].location != NSNotFound)) {
+            if (errorMessage != NULL) *errorMessage = tavilyError;
+            return nil;
+        }
+    }
+
+    result = [self retrieveForQuery:query searchProvider:searchProvider searchAPIKey:searchAPIKey
+                     progressTarget:progressTarget selector:progressSelector error:errorMessage];
+    context = [result objectForKey:@"context"];
+    if (result == nil || [context length] <= kGB1ConciseContextCharacters) return result;
+    {
+        NSMutableDictionary *shortened = [NSMutableDictionary dictionaryWithDictionary:result];
+        [shortened setObject:[NSString stringWithFormat:@"%@\n[Shortened by Pantheon to keep Minerva quick.]",
+                                 [context substringToIndex:kGB1ConciseContextCharacters]]
+                      forKey:@"context"];
+        return shortened;
+    }
+}
+
++ (NSDictionary *)tavilyAnswerForQuery:(NSString *)query apiKey:(NSString *)apiKey error:(NSString **)errorMessage
+{
+    NSDictionary *body = [NSDictionary dictionaryWithObjectsAndKeys:
+        query, @"query", @"basic", @"search_depth", [NSNumber numberWithInt:3], @"max_results",
+        @"basic", @"include_answer", [NSNumber numberWithBool:NO], @"include_raw_content", nil];
+    NSData *jsonData = [[GB1JSON stringify:body] dataUsingEncoding:NSUTF8StringEncoding];
+    int status = 0;
+    NSString *networkError = nil, *parseError = nil;
+    NSData *data = [GB1Network postJSONData:jsonData toHost:kGB1TavilyHost port:kGB1KnowledgePort path:@"/search"
+                               bearerAPIKey:apiKey statusCode:&status error:&networkError];
+    id parsed, answer, items;
+    NSMutableString *context;
+    NSMutableArray *sources = [NSMutableArray array];
+    unsigned int i;
+
+    if (data == nil || status < 200 || status >= 300) {
+        if (errorMessage != NULL) *errorMessage = (networkError != nil ? networkError : [NSString stringWithFormat:@"Tavily returned HTTP %d.", status]);
+        return nil;
+    }
+    parsed = [GB1JSON parseJSONData:data error:&parseError];
+    answer = [parsed isKindOfClass:[NSDictionary class]] ? [(NSDictionary *)parsed objectForKey:@"answer"] : nil;
+    items = [parsed isKindOfClass:[NSDictionary class]] ? [(NSDictionary *)parsed objectForKey:@"results"] : nil;
+    if (![answer isKindOfClass:[NSString class]] || [answer length] == 0) {
+        /* No answer: fall back to these same three results, shortened. */
+        NSDictionary *plain = [self normalisedResultWithProvider:@"Tavily" query:query items:items
+                                                        titleKey:@"title" urlKey:@"url" contentKey:@"content"];
+        NSString *plainContext = [plain objectForKey:@"context"];
+        if (plain != nil && [plainContext length] > kGB1ConciseContextCharacters) {
+            NSMutableDictionary *shortened = [NSMutableDictionary dictionaryWithDictionary:plain];
+            [shortened setObject:[NSString stringWithFormat:@"%@\n[Shortened by Pantheon to keep Minerva quick.]",
+                                     [plainContext substringToIndex:kGB1ConciseContextCharacters]]
+                          forKey:@"context"];
+            return shortened;
+        }
+        return plain;
+    }
+
+    context = [NSMutableString stringWithFormat:@"Tavily's summary of the web results: %@\n\nSources:", answer];
+    if ([items isKindOfClass:[NSArray class]]) {
+        for (i = 0; i < [(NSArray *)items count] && i < 3; i++) {
+            id item = [(NSArray *)items objectAtIndex:i];
+            NSString *title, *url;
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            title = [item objectForKey:@"title"];
+            url = [item objectForKey:@"url"];
+            if (![url isKindOfClass:[NSString class]] || [url length] == 0) continue;
+            [context appendFormat:@"\n[%u] %@ (%@)", i + 1, ([title isKindOfClass:[NSString class]] ? title : @"Untitled"), url];
+            [sources addObject:url];
+        }
+    }
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [self trimContext:context], @"context", @"Tavily", @"provider", sources, @"sources",
+        query, @"query", answer, @"answer", nil];
 }
 
 + (BOOL)result:(NSDictionary *)result isRelevantToQuery:(NSString *)query
