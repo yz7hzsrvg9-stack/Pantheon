@@ -1123,7 +1123,11 @@ static void GB1CloseSocketSafely(int socketFD)
     }
 
     [gb1RequestLock lock];
-    gb1CancellationRequested = 0;
+    if (gb1CancellationRequested) {
+        [gb1RequestLock unlock];
+        if (errorMessage != NULL) *errorMessage = @"Request cancelled";
+        return nil;
+    }
 
     socketFD = [self connectedSocketForHost:host port:port error:errorMessage];
     if (socketFD < 0) {
@@ -1466,6 +1470,11 @@ static void GB1CloseSocketSafely(int socketFD)
     }
 }
 
++ (void)beginNewOperation
+{
+    gb1CancellationRequested = 0;
+}
+
 + (void)cancelCurrentRequest
 {
     gb1CancellationRequested = 1;
@@ -1530,7 +1539,10 @@ static void GB1CloseSocketSafely(int socketFD)
         *errorMessage = nil;
     }
 
-    gb1CancellationRequested = 0;
+    if (gb1CancellationRequested) {
+        if (errorMessage != NULL) *errorMessage = @"Request cancelled";
+        return nil;
+    }
 
     socketFD = [self connectedSocketForHost:host port:port error:errorMessage];
     if (socketFD < 0) {

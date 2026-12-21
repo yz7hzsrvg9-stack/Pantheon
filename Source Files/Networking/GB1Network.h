@@ -124,6 +124,11 @@
 + (BOOL)validateCABundleAtPath:(NSString *)path
                          error:(NSString **)errorMessage;
 
+/*
+ * A cancellation holds for every later request, so Stop ends a whole send
+ * (search, retries and reply), until the next operation begins.
+ */
++ (void)beginNewOperation;
 + (void)cancelCurrentRequest;
 
 /*

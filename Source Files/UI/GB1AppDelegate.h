@@ -192,6 +192,7 @@
     // in flight (Pantheon only ever has one request at a time).
     BOOL requestInFlight;
     BOOL modelDiscoveryInFlight;
+    BOOL refreshModelsAgain;
     BOOL requestCancelledByUser;
 
     // Range of the "Pantheon: Thinking..." placeholder line currently

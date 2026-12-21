@@ -9,6 +9,10 @@ Not yet built with Xcode 3.1.4 or tried against the live Anthropic service.
 - **Provider error messages**: when a request, model refresh or image request is refused, Pantheon shows the provider's own explanation. Before, streaming replies showed only a status number.
 - **Reasoning level**: a refused request is still sent again without the level, but the setting is no longer reset, and the notice appears only if the second request worked.
 - **Web search query**: if a provider's error names `temperature` or `max_tokens`, the query is asked for again without that setting. Other errors are not retried.
+- **Provider, model and key stay together**: a conversation always uses its own provider's models and key. Before, changing the provider in Preferences could give an open conversation another provider's model, and a message waiting for a key could be sent with another provider's key. A model chosen for a new conversation is also kept for its first message.
+- **Stop** now ends the whole send, including a web search in progress; before, the remaining searches and the chat request still went ahead.
+- **Saving Preferences during a model refresh** fetches the list again with the saved settings; before, the earlier settings' result was used.
+- **Minerva**: the offer to look on the network appears only when Minerva cannot be reached, not when it answers with an error.
 
 ## 2.0 — 21 December 2026
 

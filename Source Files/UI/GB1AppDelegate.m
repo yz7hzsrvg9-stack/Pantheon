@@ -545,7 +545,8 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (BOOL)confirmModelIsSelected;
 - (NSString *)cleanWorkspaceID:(NSString *)value;
 - (NSDictionary *)requestHeadersForAIProvider:(NSString *)provider workspaceID:(NSString *)workspaceID;
-- (NSArray *)availableNamedModels;
+- (NSArray *)availableNamedModelsForProvider:(NSString *)provider;
+- (void)showPreferencesForMissingKeyOfProvider:(NSString *)provider;
 - (void)populateModelPopup;
 
 - (NSString *)displayNameForModelIdentifier:(NSString *)identifier;
@@ -555,6 +556,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (NSNumber *)estimatedPromptTokensForMessages:(NSArray *)messages systemPrompt:(NSString *)systemPrompt;
 - (NSNumber *)findPreferredTokenNumberInObject:(id)object;
 - (void)testConnectionPressed:(id)sender;
+- (void)refreshModelsForSavedProvider;
 - (void)performModelDiscoveryWithContext:(NSDictionary *)requestContext;
 - (void)handleModelDiscoveryResult:(NSDictionary *)result;
 - (void)cancelActiveRequest:(id)sender;
@@ -917,6 +919,21 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     [workspaceIDField setStringValue:(savedWorkspaceID != nil ? savedWorkspaceID : @"")];
 }
 
+/* Preferences opens on its own provider, so say so if the conversation uses another. */
+- (void)showPreferencesForMissingKeyOfProvider:(NSString *)provider
+{
+    if (![[self canonicalAIProviderName:provider] isEqualToString:[self selectedAIProvider]]) {
+        NSAlert *alert = [[NSAlert alloc] init];
+        [alert setMessageText:[NSString stringWithFormat:@"%@ needs an API key", provider]];
+        [alert setInformativeText:[NSString stringWithFormat:
+            @"This conversation uses %@. In Preferences, choose %@ as the provider and enter its API key.", provider, provider]];
+        [alert addButtonWithTitle:@"OK"];
+        [alert runModal];
+        [alert release];
+    }
+    [self showPreferencesSheet];
+}
+
 /* Nothing is sent without a model; the typed message stays where it is. */
 - (BOOL)confirmModelIsSelected
 {
@@ -949,9 +966,8 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     return model;
 }
 
-- (NSArray *)availableNamedModels
+- (NSArray *)availableNamedModelsForProvider:(NSString *)provider
 {
-    NSString *provider = [self selectedAIProvider];
     NSArray *models = [[NSUserDefaults standardUserDefaults] arrayForKey:[self cachedModelsDefaultsKeyForProvider:provider]];
     if (![models isKindOfClass:[NSArray class]] || [models count] == 0) {
         NSString *fallback = [[self configurationForAIProvider:provider] objectForKey:@"fallbackModel"];
@@ -1108,6 +1124,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     } else {
         [self replayMessagesIntoLog:conversationHistory];
     }
+    [self populateConversationModelPopup];
 
     [self populateConversationFilterPopup];
     [self refreshDisplayedConversations];
@@ -2658,34 +2675,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                 @"Model refresh deferred while another network request is active."];
             [testConnectionButton setEnabled:NO];
         } else {
-            NSDictionary *providerConfig =
-                [self configurationForAIProvider:selectedAIProvider];
-            NSString *effectiveKey =
-                (existingKey != nil ? existingKey : @"");
-
-            modelDiscoveryInFlight = YES;
-            [testConnectionButton setEnabled:NO];
-            [inputField setEnabled:NO];
-            [sendButton setEnabled:NO];
-            [apiStatusLabel setStringValue:@"Refreshing available models…"];
-
-            NSDictionary *context = [[NSDictionary alloc]
-                initWithObjectsAndKeys:
-                    effectiveKey, @"apiKey",
-                    selectedAIProvider, @"provider",
-                    [providerConfig objectForKey:@"host"], @"host",
-                    [providerConfig objectForKey:@"port"], @"port",
-                    [providerConfig objectForKey:@"modelsPath"],
-                        @"modelsPath",
-                    [providerConfig objectForKey:@"requestHeaders"],
-                        @"requestHeaders",
-                    nil];
-
-            [NSThread detachNewThreadSelector:
-                @selector(performModelDiscoveryWithContext:)
-                                     toTarget:self
-                                   withObject:context];
-            [context release];
+            [self refreshModelsForSavedProvider];
         }
     } else {
         [testConnectionButton setEnabled:YES];
@@ -2833,6 +2823,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [defaults setObject:[[externalKnowledgePopup selectedItem] title] forKey:kGB1ExternalKnowledgeModeDefaultsKey];
         if ([modelPopup selectedItem] != nil) {
             NSString *savedModel = [[modelPopup selectedItem] representedObject];
+            NSString *previousDefault = [self defaultNamedModelForProvider:selectedAIProvider];
             [defaults setObject:savedModel
                            forKey:[self selectedModelDefaultsKeyForProvider:
                                selectedAIProvider]];
@@ -2840,8 +2831,11 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                 currentConversation != nil ?
                     [currentConversation objectForKey:
                         kGB1ConversationModelKey] : nil;
+            /* An empty conversation follows a changed default, but keeps a
+               model chosen for it; another provider's is never touched. */
             if (currentConversation != nil &&
-                ([conversationHistory count] == 0 ||
+                [[self conversationProvider:currentConversation] isEqualToString:selectedAIProvider] &&
+                (([conversationHistory count] == 0 && [conversationModel isEqualToString:previousDefault]) ||
                  conversationModel == nil ||
                  [conversationModel length] == 0 ||
                  [conversationModel isEqualToString:
@@ -2932,40 +2926,14 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
          * key, sending that message takes priority. Its successful request
          * proves the connection, and a manual refresh remains available.
          */
+        /* A refresh already running used the earlier settings; do it again. */
+        if (modelDiscoveryInFlight) refreshModelsAgain = YES;
         if (((newKey != nil && [newKey length] > 0) ||
              [self apiKeyIsOptionalForAIProvider:selectedAIProvider]) &&
             (pendingMessageAfterKeyEntry == nil || [self selectedModelIdentifier] == nil) &&
             !requestInFlight &&
             !modelDiscoveryInFlight) {
-            NSDictionary *providerConfig =
-                [self configurationForAIProvider:selectedAIProvider];
-            NSString *effectiveKey =
-                (newKey != nil ? newKey : @"");
-
-            modelDiscoveryInFlight = YES;
-            [testConnectionButton setEnabled:NO];
-            [inputField setEnabled:NO];
-            [sendButton setEnabled:NO];
-            [apiStatusLabel setStringValue:
-                @"Refreshing available models…"];
-
-            NSDictionary *discoveryContext = [[NSDictionary alloc]
-                initWithObjectsAndKeys:
-                    effectiveKey, @"apiKey",
-                    selectedAIProvider, @"provider",
-                    [providerConfig objectForKey:@"host"], @"host",
-                    [providerConfig objectForKey:@"port"], @"port",
-                    [providerConfig objectForKey:@"modelsPath"],
-                        @"modelsPath",
-                    [providerConfig objectForKey:@"requestHeaders"],
-                        @"requestHeaders",
-                    nil];
-
-            [NSThread detachNewThreadSelector:
-                @selector(performModelDiscoveryWithContext:)
-                                     toTarget:self
-                                   withObject:discoveryContext];
-            [discoveryContext release];
+            [self refreshModelsForSavedProvider];
         }
     }
 
@@ -2979,11 +2947,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         pendingMessageAfterKeyEntry = nil;
 
         if (returnCode == NSOKButton) {
-            NSString *provider = [self selectedAIProvider];
+            /* The key must belong to the provider this message goes to. */
+            NSString *provider = [self conversationProvider:currentConversation];
             NSString *apiKey = [self apiKeyForAIProvider:provider];
-            /* With no model chosen yet, the model list is fetched instead
-               and the message stays in the input field. */
-            if (((apiKey != nil && [apiKey length] > 0) ||
+            /* While the model list is being fetched, or with no model chosen
+               yet, the message stays in the input field. */
+            if (!modelDiscoveryInFlight && ((apiKey != nil && [apiKey length] > 0) ||
                  [self apiKeyIsOptionalForAIProvider:provider]) &&
                 [self selectedModelIdentifier] != nil) {
                 [self actuallySendMessage:messageToSend
@@ -3247,11 +3216,11 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         return;
     }
 
-    NSString *provider = [self selectedAIProvider];
+    NSString *provider = [self conversationProvider:currentConversation];
     NSString *key = [self apiKeyForAIProvider:provider];
     if ((key == nil || [key length] == 0) &&
         ![self apiKeyIsOptionalForAIProvider:provider]) {
-        [self showPreferencesSheet];
+        [self showPreferencesForMissingKeyOfProvider:provider];
         return;
     }
     if (key == nil) key = @"";
@@ -3269,6 +3238,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [inputField setStringValue:@""];
 
     requestInFlight = YES;
+    [GB1Network beginNewOperation];
     [sendButton setTitle:@"Stop"];
     [attachTextButton setEnabled:NO];
     [inputField setEnabled:NO];
@@ -3362,6 +3332,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     if (notice != nil) [self appendChatLineWithSender:@"Pantheon Notice" message:notice];
 
     requestInFlight = NO;
+    [conversationModelPopup setEnabled:YES];
+    [testConnectionButton setEnabled:!modelDiscoveryInFlight];
     [sendButton setTitle:@"Send"];
     [sendButton setEnabled:YES];
     [attachTextButton setEnabled:YES];
@@ -3448,31 +3420,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             requestProvider = kPantheonProviderLocai;
         }
 
-        [currentConversation setObject:requestProvider
-                                forKey:kPantheonConversationProviderKey];
-
-        NSString *providerDefaultModel =
-            [[NSUserDefaults standardUserDefaults]
-                stringForKey:[self selectedModelDefaultsKeyForProvider:
-                    requestProvider]];
-
-        if (providerDefaultModel == nil ||
-            [providerDefaultModel length] == 0 ||
-            [providerDefaultModel isEqualToString:
-                kGB1AutomaticModelChoice]) {
-            providerDefaultModel =
-                [[self configurationForAIProvider:requestProvider]
-                    objectForKey:@"fallbackModel"];
-        }
-
-        if (providerDefaultModel != nil &&
-            [providerDefaultModel length] > 0) {
-            [currentConversation setObject:providerDefaultModel
-                                    forKey:kGB1ConversationModelKey];
-        } else {
-            [currentConversation removeObjectForKey:kGB1ConversationModelKey];
-        }
-
+        /* Adopts the provider, and keeps a model already chosen from it. */
         [self populateConversationModelPopup];
         [self updateChatStatusLabel];
     }
@@ -3488,7 +3436,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         // (input field is left untouched), and prompt for a key.
         [pendingMessageAfterKeyEntry release];
         pendingMessageAfterKeyEntry = [message copy];
-        [self showPreferencesSheet];
+        [self showPreferencesForMissingKeyOfProvider:requestProvider];
         return;
     }
     if (apiKey == nil) apiKey = @"";
@@ -3941,6 +3889,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 
     requestInFlight = YES;
     requestCancelledByUser = NO;
+    [GB1Network beginNewOperation];
     [processingConversation release];
     processingConversation = [currentConversation retain];
     [processingConversationID release];
@@ -4805,7 +4754,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     /* Pantheon 2 result details. */
     [GB1Network setPatientLocalReceiveForCurrentThread:NO];
     /* Only a reply actually made without the level is worth reporting. */
-    if (reasoningLeftOut && statusCode >= 200 && statusCode < 300)
+    if (reasoningLeftOut && [responseData length] > 0 && !cancelled && errorMessage == nil && statusCode >= 200 && statusCode < 300)
         [result setObject:[NSNumber numberWithBool:YES] forKey:@"reasoningLeftOut"];
     if (providerValue != nil) [result setObject:providerValue forKey:@"provider"];
     if (minervaInfo != nil) [result setObject:[NSNumber numberWithBool:YES] forKey:@"minerva"];
@@ -4892,6 +4841,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     }
 
     requestInFlight = NO;
+    [conversationModelPopup setEnabled:YES];
+    [testConnectionButton setEnabled:!modelDiscoveryInFlight];
     [inputField setEnabled:YES];
     [sendButton setEnabled:YES];
     [sendButton setTitle:@"Send"];
@@ -4934,7 +4885,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         else
             noticeText = (transportError != nil) ? [NSString stringWithFormat:@"Connection failed: %@", transportError] : @"Connection failed: unknown error";
         /* Pantheon 2: Minerva set to this Mac but not answering; look on the network. */
-        if ([resultProvider isEqualToString:kPantheonProviderMinerva]) [self offerNetworkMinervaAfterFailure];
+        if (statusCode == 0 && [resultProvider isEqualToString:kPantheonProviderMinerva]) [self offerNetworkMinervaAfterFailure];
     } else if (statusCode == 401) {
         noticeText = @"Your API key was rejected (401). Check it under Preferences.";
     } else if (statusCode == 429) {
@@ -5401,7 +5352,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
              "Custom Base URLs may use HTTPS, or plain HTTP for a trusted local/LAN-hosted OpenAI-compatible server.\n\n"
              "Click Test / Refresh to verify the connection and retrieve the available model list.\n\n"
              "For Anthropic, Workspace ID is optional. It is needed only when the API key belongs to the whole organisation rather than one workspace, and is sent only to Anthropic.\n\n"
-             "The model selector at the bottom-right of the chat area allows a particular conversation to use Automatic, the default model or a named model. The choice is saved with that conversation.\n\n"
+             "The model selector at the bottom-right of the chat area chooses the model for a particular conversation, from its own provider's list. The choice is saved with that conversation.\n\n"
              "When supplied, the API key is stored in the macOS Keychain.\n\n"
              "ANTHROPIC COMPATIBILITY\n"
              "Anthropic's OpenAI compatibility layer is intended primarily for testing and comparing Claude models rather than exposing every native Claude feature. Anthropic recommends its native Claude API for the full feature set, including native PDF processing, citations, thinking and prompt caching. The compatibility layer may also combine system/developer messages at the start of a conversation.", @"body",
@@ -5941,13 +5892,10 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [conv setObject:[NSNumber numberWithBool:NO] forKey:kGB1ConversationStarredKey];
     [conv setObject:[NSMutableArray array] forKey:kGB1ConversationTagsKey];
     [conv setObject:@"" forKey:kGB1ConversationFolderKey];
-    NSString *defaultModel = [[NSUserDefaults standardUserDefaults] stringForKey:kGB1SelectedModelDefaultsKey];
-    if (defaultModel == nil || [defaultModel length] == 0 || [defaultModel isEqualToString:kGB1AutomaticModelChoice]) defaultModel = kGB1APIModel;
-    [conv setObject:defaultModel forKey:kGB1ConversationModelKey];
-    [conv setObject:[self selectedAIProvider] forKey:kPantheonConversationProviderKey];
-    /* A provider without a built-in model starts from the user's saved choice, if any. */
-    if ([[self configurationForAIProvider:[self selectedAIProvider]] objectForKey:@"fallbackModel"] == nil)
-        [conv removeObjectForKey:kGB1ConversationModelKey];
+    NSString *newProvider = [self selectedAIProvider];
+    NSString *defaultModel = [self defaultNamedModelForProvider:newProvider];
+    if (defaultModel != nil) [conv setObject:defaultModel forKey:kGB1ConversationModelKey];
+    [conv setObject:newProvider forKey:kPantheonConversationProviderKey];
     // Per-conversation request metadata is populated after the first send.
     // Older saved conversations simply lack these optional keys.
 
@@ -6021,9 +5969,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     while ((conv = [convEnum nextObject]) != nil) {
         if ([conv objectForKey:kGB1ConversationStatusKey] == nil) {
             [conv setObject:kGB1ConversationStatusNone forKey:kGB1ConversationStatusKey];
-    NSString *defaultModel = [[NSUserDefaults standardUserDefaults] stringForKey:kGB1SelectedModelDefaultsKey];
-    if (defaultModel == nil || [defaultModel length] == 0 || [defaultModel isEqualToString:kGB1AutomaticModelChoice]) defaultModel = kGB1APIModel;
-    [conv setObject:defaultModel forKey:kGB1ConversationModelKey];
+        }
+        /* Empty, and saved before providers were recorded: note the one in use
+           now, so that a later change of provider is recognised. */
+        if ([[conv objectForKey:@"messages"] count] == 0 &&
+            [[conv objectForKey:kPantheonConversationProviderKey] length] == 0) {
+            [conv setObject:[self selectedAIProvider] forKey:kPantheonConversationProviderKey];
         }
 
         if ([conv objectForKey:kGB1ConversationStarredKey] == nil) [conv setObject:[NSNumber numberWithBool:NO] forKey:kGB1ConversationStarredKey];
@@ -7906,10 +7857,10 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [speechVoicePopup selectItemAtIndex:0];
 }
 
-- (NSString *)defaultNamedModel
+- (NSString *)defaultNamedModelForProvider:(NSString *)provider
 {
-    NSArray *models = [self availableNamedModels];
-    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:[self selectedModelDefaultsKeyForProvider:[self selectedAIProvider]]];
+    NSArray *models = [self availableNamedModelsForProvider:provider];
+    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:[self selectedModelDefaultsKeyForProvider:provider]];
     if (saved != nil && [saved length] > 0 && ![saved isEqualToString:kGB1AutomaticModelChoice] && [models containsObject:saved]) {
         return saved;
     }
@@ -7919,7 +7870,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 - (void)populateModelPopup
 {
     [modelPopup removeAllItems];
-    NSArray *models = [self availableNamedModels];
+    NSArray *models = [self availableNamedModelsForProvider:[self selectedAIProvider]];
     unsigned int i;
     for (i = 0; i < [models count]; i++) {
         NSString *identifier = [models objectAtIndex:i];
@@ -7927,7 +7878,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [modelPopup addItemWithTitle:[self displayNameForModelIdentifier:identifier]];
         [[modelPopup lastItem] setRepresentedObject:identifier];
     }
-    NSString *selectedPreference = [self defaultNamedModel];
+    NSString *selectedPreference = [self defaultNamedModelForProvider:[self selectedAIProvider]];
     NSMenuItem *item = nil;
     unsigned int selectedIndex;
     for (selectedIndex = 0; selectedIndex < [[modelPopup itemArray] count]; selectedIndex++) {
@@ -7942,7 +7893,17 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 {
     if (conversationModelPopup == nil) return;
     [conversationModelPopup removeAllItems];
-    NSArray *models = [self availableNamedModels];
+    /*
+     * The models offered are those of the conversation's own provider. An
+     * empty conversation adopts the provider chosen in Preferences.
+     */
+    if (currentConversation != nil && [conversationHistory count] == 0 &&
+        ![[self conversationProvider:currentConversation] isEqualToString:[self selectedAIProvider]]) {
+        [currentConversation setObject:[self selectedAIProvider] forKey:kPantheonConversationProviderKey];
+        [currentConversation removeObjectForKey:kGB1ConversationModelKey];
+    }
+    NSString *provider = [self conversationProvider:currentConversation];
+    NSArray *models = [self availableNamedModelsForProvider:provider];
     unsigned int i;
     for (i = 0; i < [models count]; i++) {
         NSString *m = [models objectAtIndex:i];
@@ -7951,14 +7912,13 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [[conversationModelPopup lastItem] setRepresentedObject:m];
     }
     NSString *selected = currentConversation != nil ? [currentConversation objectForKey:kGB1ConversationModelKey] : nil;
-    if (selected == nil || [selected length] == 0 || [selected isEqualToString:kGB1AutomaticModelChoice] || ![models containsObject:selected]) {
-        selected = [self defaultNamedModel];
-        if (currentConversation != nil && selected != nil) {
-            [currentConversation setObject:selected forKey:kGB1ConversationModelKey];
-        } else if ([[self conversationProvider:currentConversation] isEqualToString:[self selectedAIProvider]]) {
-            /* No model yet for this provider: do not keep another provider's. */
-            [currentConversation removeObjectForKey:kGB1ConversationModelKey];
-        }
+    if ([models count] == 0 && selected != nil && [selected length] > 0) {
+        /* No model list yet: the conversation keeps the model it has. */
+        [conversationModelPopup addItemWithTitle:[self displayNameForModelIdentifier:selected]];
+        [[conversationModelPopup lastItem] setRepresentedObject:selected];
+    } else if (selected == nil || [selected length] == 0 || [selected isEqualToString:kGB1AutomaticModelChoice] || ![models containsObject:selected]) {
+        selected = [self defaultNamedModelForProvider:provider];
+        if (currentConversation != nil && selected != nil) [currentConversation setObject:selected forKey:kGB1ConversationModelKey];
     }
     NSMenuItem *item = nil;
     unsigned int selectedIndex;
@@ -7975,7 +7935,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 {
     if (requestInFlight || currentConversation == nil) { NSBeep(); [self populateConversationModelPopup]; return; }
     NSString *model = [[conversationModelPopup selectedItem] representedObject];
-    if (model == nil || [model length] == 0) model = [self defaultNamedModel];
+    if (model == nil || [model length] == 0) model = [self defaultNamedModelForProvider:[self conversationProvider:currentConversation]];
     if (model == nil) { NSBeep(); return; }
     [currentConversation setObject:model forKey:kGB1ConversationModelKey];
     [currentConversation setObject:[NSDate date] forKey:@"updatedAt"];
@@ -8066,10 +8026,35 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [context release];
 }
 
+/* Fetches the model list with the saved provider, key and Workspace ID. */
+- (void)refreshModelsForSavedProvider
+{
+    NSString *provider = [self selectedAIProvider];
+    NSString *key = [self apiKeyForAIProvider:provider];
+    NSDictionary *config = [self configurationForAIProvider:provider];
+    NSDictionary *context;
+
+    if ((key == nil || [key length] == 0) && ![self apiKeyIsOptionalForAIProvider:provider]) return;
+    modelDiscoveryInFlight = YES;
+    [testConnectionButton setEnabled:NO];
+    [inputField setEnabled:NO];
+    [sendButton setEnabled:NO];
+    [apiStatusLabel setStringValue:@"Refreshing available models…"];
+    context = [NSDictionary dictionaryWithObjectsAndKeys:
+        (key != nil ? key : @""), @"apiKey", provider, @"provider",
+        [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
+        [config objectForKey:@"modelsPath"], @"modelsPath",
+        [config objectForKey:@"requestHeaders"], @"requestHeaders", nil];
+    [NSThread detachNewThreadSelector:@selector(performModelDiscoveryWithContext:)
+                             toTarget:self
+                           withObject:context];
+}
+
 - (void)performModelDiscoveryWithContext:(NSDictionary *)requestContext
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
+    [GB1Network beginNewOperation];
     NSString *apiKey = [requestContext objectForKey:@"apiKey"];
     int status = 0;
     NSString *error = nil;
@@ -8107,6 +8092,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [testConnectionButton setEnabled:YES];
     [inputField setEnabled:YES];
     [sendButton setEnabled:YES];
+
+    if (refreshModelsAgain) {
+        refreshModelsAgain = NO;
+        [self refreshModelsForSavedProvider];
+        return;
+    }
 
     int status = [[result objectForKey:@"status"] intValue];
     NSData *data = [result objectForKey:@"data"];
@@ -10051,7 +10042,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
 {
     NSString *apiKey = [self apiKeyForAIProvider:provider];
     if ((apiKey == nil || [apiKey length] == 0) && ![self apiKeyIsOptionalForAIProvider:provider]) {
-        [self showPreferencesSheet];
+        [self showPreferencesForMissingKeyOfProvider:provider];
         return nil;
     }
     return (apiKey != nil ? apiKey : @"");
@@ -10069,7 +10060,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     NSDictionary *userMessage;
 
     (void)sender;
-    if (requestInFlight || conversationHistory == nil) { NSBeep(); return; }
+    if (requestInFlight || modelDiscoveryInFlight || conversationHistory == nil) { NSBeep(); return; }
     if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
     for (userIndex = (int)[conversationHistory count] - 1; userIndex >= 0; userIndex--) {
         if ([[[conversationHistory objectAtIndex:userIndex] objectForKey:@"role"] isEqualToString:@"user"]) break;
@@ -10124,7 +10115,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     unsigned int i, limit;
 
     (void)sender;
-    if (requestInFlight || source == nil || [conversationHistory count] == 0) { NSBeep(); return; }
+    if (requestInFlight || modelDiscoveryInFlight || source == nil || [conversationHistory count] == 0) { NSBeep(); return; }
     if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
     apiKey = [self apiKeyForConversationRequestOrPrompt:provider];
     if (apiKey == nil || ![self confirmModelIsSelected]) return;
@@ -10169,6 +10160,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
                  mediaAttachments:[NSArray array]
                            apiKey:apiKey
                      extraContext:[NSDictionary dictionaryWithObject:[NSNumber numberWithBool:YES] forKey:@"noExternalKnowledge"]];
+    [self populateConversationModelPopup];
     [currentConversation setObject:[NSString stringWithFormat:@"Continued: %@", title] forKey:@"title"];
     [self refreshDisplayedConversations];
 }
