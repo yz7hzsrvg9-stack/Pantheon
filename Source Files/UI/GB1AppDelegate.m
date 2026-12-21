@@ -36,6 +36,7 @@ static BOOL GB1MinervaURLIsThisMac(NSString *url); /* Pantheon 2, defined below 
 #define kPantheonAIProviderDefaultsKey @"PantheonAIProvider"
 #define kPantheonCustomBaseURLDefaultsKey @"PantheonCustomBaseURL"
 #define kPantheonCustomModelDefaultsKey @"PantheonCustomModel"
+#define kPantheonAnthropicWorkspaceIDDefaultsKey @"PantheonAnthropicWorkspaceID"
 #define kPantheonConversationProviderKey @"aiProvider"
 #define kPantheonProviderAnthropic @"Anthropic"
 #define kPantheonProviderGemini @"Google"
@@ -491,7 +492,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (NSDictionary *)cachedExternalKnowledgeForCurrentConversation;
 - (BOOL)isCorrectionOrDisputeMessage:(NSString *)message;
 - (NSString *)resolvedExternalSearchQueryForMessages:(NSArray *)messages cachedKnowledge:(NSDictionary *)cachedKnowledge;
-- (NSString *)plannedExternalSearchQueryForMessages:(NSArray *)messages apiKey:(NSString *)apiKey model:(NSString *)model host:(NSString *)apiHost port:(int)apiPort path:(NSString *)apiPath fallbackQuery:(NSString *)fallbackQuery;
+- (NSString *)plannedExternalSearchQueryForMessages:(NSArray *)messages apiKey:(NSString *)apiKey model:(NSString *)model host:(NSString *)apiHost port:(int)apiPort path:(NSString *)apiPath headers:(NSDictionary *)requestHeaders fallbackQuery:(NSString *)fallbackQuery;
 - (NSString *)replyContentFromAPIResponseData:(NSData *)responseData statusCode:(int)statusCode;
 - (BOOL)isUsablePlannedSearchQuery:(NSString *)query;
 - (NSArray *)webSearchToolDefinitions;
@@ -541,6 +542,9 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (void)layoutSidebarControls;
 - (void)updateChatStatusLabel;
 - (NSString *)selectedModelIdentifier;
+- (BOOL)confirmModelIsSelected;
+- (NSString *)cleanWorkspaceID:(NSString *)value;
+- (NSDictionary *)requestHeadersForAIProvider:(NSString *)provider workspaceID:(NSString *)workspaceID;
 - (NSArray *)availableNamedModels;
 - (void)populateModelPopup;
 
@@ -789,6 +793,32 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
             [provider isEqualToString:kPantheonProviderMinerva]);
 }
 
+/* An identifier is visible ASCII; a space or line break picked up by a paste is left out. */
+- (NSString *)cleanWorkspaceID:(NSString *)value
+{
+    NSMutableString *clean = [NSMutableString string];
+    unsigned int i, count = [value length];
+    for (i = 0; i < count; i++) {
+        unichar c = [value characterAtIndex:i];
+        if (c > 0x20 && c < 0x7F) [clean appendFormat:@"%C", c];
+    }
+    return clean;
+}
+
+/*
+ * Request headers a provider's account needs beside Authorization. This is
+ * the only place that knows one: Anthropic requires anthropic-workspace-id
+ * with an organisation-scoped key. Blank, or any other provider: none.
+ */
+- (NSDictionary *)requestHeadersForAIProvider:(NSString *)provider workspaceID:(NSString *)workspaceID
+{
+    NSString *clean = [self cleanWorkspaceID:workspaceID];
+    if (![[self canonicalAIProviderName:provider] isEqualToString:kPantheonProviderAnthropic] || [clean length] == 0) {
+        return [NSDictionary dictionary];
+    }
+    return [NSDictionary dictionaryWithObject:clean forKey:@"anthropic-workspace-id"];
+}
+
 - (NSDictionary *)configurationForAIProvider:(NSString *)provider
 {
     provider = [self canonicalAIProviderName:provider];
@@ -796,7 +826,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     NSString *fallbackModel = nil;
     if ([provider isEqualToString:kPantheonProviderAnthropic]) {
         baseURL = @"https://api.anthropic.com/v1";
-        fallbackModel = @"claude-sonnet-4-5";
+        /* No built-in model: it comes from the model list and the user's choice. */
     } else if ([provider isEqualToString:kPantheonProviderGemini]) {
         baseURL = @"https://generativelanguage.googleapis.com/v1beta/openai";
         fallbackModel = @"gemini-2.5-flash";
@@ -834,8 +864,11 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     }
     NSString *basePath = [url path];
     if (basePath == nil || [basePath length] == 0) basePath = @"";
+    NSDictionary *requestHeaders = [self requestHeadersForAIProvider:provider
+        workspaceID:[[NSUserDefaults standardUserDefaults] stringForKey:kPantheonAnthropicWorkspaceIDDefaultsKey]];
+    /* fallbackModel is last because it may be nil, and is then left out. */
     return [NSDictionary dictionaryWithObjectsAndKeys:
-        provider, @"provider", baseURL, @"baseURL", host, @"host",
+        provider, @"provider", baseURL, @"baseURL", host, @"host", requestHeaders, @"requestHeaders",
         [NSNumber numberWithInt:port], @"port",
         [basePath stringByAppendingString:@"/chat/completions"], @"chatPath",
         [basePath stringByAppendingString:@"/models"], @"modelsPath",
@@ -880,8 +913,26 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
              "Available features depend on the selected provider and model.", provider]];
     }
     [self updateMinervaNetworkControlsForProvider:provider];
+    NSString *savedWorkspaceID = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonAnthropicWorkspaceIDDefaultsKey];
+    [workspaceIDField setStringValue:(savedWorkspaceID != nil ? savedWorkspaceID : @"")];
 }
 
+/* Nothing is sent without a model; the typed message stays where it is. */
+- (BOOL)confirmModelIsSelected
+{
+    NSString *model = [self selectedModelIdentifier];
+    NSAlert *alert;
+    if (model != nil && [model length] > 0) return YES;
+    alert = [[NSAlert alloc] init];
+    [alert setMessageText:@"Choose a model first"];
+    [alert setInformativeText:[NSString stringWithFormat:
+        @"No model has been chosen for %@. In Preferences, click Test / Refresh to list its models, then choose one.",
+        [self conversationProvider:currentConversation]]];
+    [alert addButtonWithTitle:@"OK"];
+    [alert runModal];
+    [alert release];
+    return NO;
+}
 
 - (NSString *)selectedModelIdentifier
 {
@@ -904,7 +955,8 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     NSArray *models = [[NSUserDefaults standardUserDefaults] arrayForKey:[self cachedModelsDefaultsKeyForProvider:provider]];
     if (![models isKindOfClass:[NSArray class]] || [models count] == 0) {
         NSString *fallback = [[self configurationForAIProvider:provider] objectForKey:@"fallbackModel"];
-        models = [NSArray arrayWithObject:fallback];
+        if (fallback == nil) fallback = [[NSUserDefaults standardUserDefaults] stringForKey:[self selectedModelDefaultsKeyForProvider:provider]];
+        models = (fallback != nil && [fallback length] > 0) ? [NSArray arrayWithObject:fallback] : [NSArray array];
     }
     return models;
 }
@@ -2200,6 +2252,13 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     customModelField = [[NSTextField alloc] initWithFrame:NSMakeRect(130.0, 742.0, 270.0, 24.0)];
     [customModelField setFont:[NSFont fontWithName:@"Lucida Grande" size:11.0]]; [contentView addSubview:customModelField];
 
+    workspaceIDField = [[NSTextField alloc] initWithFrame:NSMakeRect(130.0, 742.0, 270.0, 24.0)];
+    [workspaceIDField setFont:[NSFont fontWithName:@"Lucida Grande" size:11.0]];
+    [[workspaceIDField cell] setPlaceholderString:@"Optional"];
+    [workspaceIDField setToolTip:@"Needed only when the API key belongs to the whole organisation rather than one workspace. Leave blank otherwise."];
+    [workspaceIDField setHidden:YES];
+    [contentView addSubview:workspaceIDField];
+
     /* Pantheon 2: for Minerva only, this row finds Minerva on the network. */
     minervaNetworkPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(127.0, 740.0, 180.0, 26.0) pullsDown:NO];
     [minervaNetworkPopup setTarget:self];
@@ -2618,6 +2677,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                     [providerConfig objectForKey:@"port"], @"port",
                     [providerConfig objectForKey:@"modelsPath"],
                         @"modelsPath",
+                    [providerConfig objectForKey:@"requestHeaders"],
+                        @"requestHeaders",
                     nil];
 
             [NSThread detachNewThreadSelector:
@@ -2752,6 +2813,11 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             if ([customURL length] > 0) [defaults setObject:customURL forKey:kPantheonCustomBaseURLDefaultsKey];
             if ([customModel length] > 0) [defaults setObject:customModel forKey:kPantheonCustomModelDefaultsKey];
         }
+        if ([selectedAIProvider isEqualToString:kPantheonProviderAnthropic]) {
+            NSString *workspaceID = [self cleanWorkspaceID:[workspaceIDField stringValue]];
+            if ([workspaceID length] > 0) [defaults setObject:workspaceID forKey:kPantheonAnthropicWorkspaceIDDefaultsKey];
+            else [defaults removeObjectForKey:kPantheonAnthropicWorkspaceIDDefaultsKey];
+        }
         if ([selectedAIProvider isEqualToString:kPantheonProviderMinerva]) {
             NSString *minervaURL = [[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if ([minervaURL length] > 0) [defaults setObject:minervaURL forKey:kPantheonMinervaBaseURLDefaultsKey];
@@ -2868,7 +2934,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
          */
         if (((newKey != nil && [newKey length] > 0) ||
              [self apiKeyIsOptionalForAIProvider:selectedAIProvider]) &&
-            pendingMessageAfterKeyEntry == nil &&
+            (pendingMessageAfterKeyEntry == nil || [self selectedModelIdentifier] == nil) &&
             !requestInFlight &&
             !modelDiscoveryInFlight) {
             NSDictionary *providerConfig =
@@ -2891,6 +2957,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                     [providerConfig objectForKey:@"port"], @"port",
                     [providerConfig objectForKey:@"modelsPath"],
                         @"modelsPath",
+                    [providerConfig objectForKey:@"requestHeaders"],
+                        @"requestHeaders",
                     nil];
 
             [NSThread detachNewThreadSelector:
@@ -2913,8 +2981,11 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         if (returnCode == NSOKButton) {
             NSString *provider = [self selectedAIProvider];
             NSString *apiKey = [self apiKeyForAIProvider:provider];
-            if ((apiKey != nil && [apiKey length] > 0) ||
-                [self apiKeyIsOptionalForAIProvider:provider]) {
+            /* With no model chosen yet, the model list is fetched instead
+               and the message stays in the input field. */
+            if (((apiKey != nil && [apiKey length] > 0) ||
+                 [self apiKeyIsOptionalForAIProvider:provider]) &&
+                [self selectedModelIdentifier] != nil) {
                 [self actuallySendMessage:messageToSend
                                    apiKey:(apiKey != nil ? apiKey : @"")];
             }
@@ -3184,9 +3255,9 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         return;
     }
     if (key == nil) key = @"";
+    if (![self confirmModelIsSelected]) return;
     NSDictionary *config = [self configurationForAIProvider:provider];
     NSString *model = [self selectedModelIdentifier];
-    if (model == nil) model = [config objectForKey:@"fallbackModel"];
 
     if (currentConversation == nil) [self beginNewCurrentConversation];
     NSMutableDictionary *userMessage = [NSMutableDictionary dictionaryWithObjectsAndKeys:
@@ -3207,7 +3278,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSDictionary *context = [[NSDictionary alloc] initWithObjectsAndKeys:
         prompt, @"prompt", provider, @"provider", model, @"model", key, @"apiKey",
         [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
-        [config objectForKey:@"imagePath"], @"imagePath", nil];
+        [config objectForKey:@"imagePath"], @"imagePath",
+        [config objectForKey:@"requestHeaders"], @"requestHeaders", nil];
     [NSThread detachNewThreadSelector:@selector(performImageGenerationWithContext:)
                              toTarget:self
                            withObject:context];
@@ -3232,6 +3304,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                            port:[[context objectForKey:@"port"] intValue]
                                            path:[context objectForKey:@"imagePath"]
                                    bearerAPIKey:[context objectForKey:@"apiKey"]
+                                        headers:[context objectForKey:@"requestHeaders"]
                                      statusCode:&statusCode
                                           error:&networkError];
 
@@ -3272,6 +3345,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         if (imageData == nil && notice == nil) notice = @"The provider completed the image request but did not return base64 image data in the OpenAI-compatible response.";
     } else {
         NSString *networkError = [result objectForKey:@"error"];
+        if (networkError == nil) networkError = [GB1Network providerErrorMessageFromBody:response];
         notice = (networkError != nil ? [NSString stringWithFormat:@"Image generation failed: %@", networkError] : [NSString stringWithFormat:@"Image generation failed with status %d. The selected provider/model may not support /images/generations.", statusCode]);
     }
 
@@ -3395,6 +3469,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             [providerDefaultModel length] > 0) {
             [currentConversation setObject:providerDefaultModel
                                     forKey:kGB1ConversationModelKey];
+        } else {
+            [currentConversation removeObjectForKey:kGB1ConversationModelKey];
         }
 
         [self populateConversationModelPopup];
@@ -3416,6 +3492,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         return;
     }
     if (apiKey == nil) apiKey = @"";
+    if (![self confirmModelIsSelected]) return;
 
     NSString *externalMode = [[NSUserDefaults standardUserDefaults] stringForKey:kGB1ExternalKnowledgeModeDefaultsKey];
     if ([externalMode isEqualToString:kGB1ExternalKnowledgeModeAskFirst] &&
@@ -3566,6 +3643,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                                host:(NSString *)apiHost
                                                port:(int)apiPort
                                                path:(NSString *)apiPath
+                                            headers:(NSDictionary *)requestHeaders
                                       fallbackQuery:(NSString *)fallbackQuery
 {
     if ([messages count] == 0 || apiKey == nil || model == nil) return fallbackQuery;
@@ -3605,17 +3683,41 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [body setObject:[NSNumber numberWithInt:60] forKey:@"max_tokens"];
     [body setObject:[NSNumber numberWithFloat:0.0f] forKey:@"temperature"];
 
-    NSString *json = [GB1JSON stringify:body];
-    NSData *jsonData = [json dataUsingEncoding:NSUTF8StringEncoding];
     int statusCode = 0;
-    NSString *error = nil;
-    NSData *response = [GB1Network postJSONData:jsonData
-                                         toHost:apiHost
-                                           port:apiPort
-                                           path:apiPath
-                                   bearerAPIKey:apiKey
-                                     statusCode:&statusCode
-                                          error:&error];
+    NSData *response = nil;
+    BOOL retry;
+    do {
+        NSString *error = nil;
+        NSString *detail;
+        statusCode = 0;
+        response = [GB1Network postJSONData:[[GB1JSON stringify:body] dataUsingEncoding:NSUTF8StringEncoding]
+                                     toHost:apiHost
+                                       port:apiPort
+                                       path:apiPath
+                               bearerAPIKey:apiKey
+                                    headers:requestHeaders
+                                 statusCode:&statusCode
+                                      error:&error];
+        /*
+         * Not every model takes both optional settings. Ask again only when
+         * the provider's error names one that was sent, and leave out just
+         * that one; any other failure uses the fallback query, as before.
+         */
+        retry = NO;
+        detail = (statusCode == 400 || statusCode == 422) ? [GB1Network providerErrorMessageFromBody:response] : nil;
+        if (detail != nil) {
+            NSArray *optional = [NSArray arrayWithObjects:@"temperature", @"max_tokens", nil];
+            unsigned int optionalIndex;
+            for (optionalIndex = 0; optionalIndex < [optional count]; optionalIndex++) {
+                NSString *name = [optional objectAtIndex:optionalIndex];
+                if ([body objectForKey:name] != nil &&
+                    [detail rangeOfString:name options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                    [body removeObjectForKey:name];
+                    retry = YES;
+                }
+            }
+        }
+    } while (retry);
     NSString *candidate = [self replyContentFromAPIResponseData:response statusCode:statusCode];
     if (candidate == nil) return fallbackQuery;
 
@@ -3930,6 +4032,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [mutableContext setObject:[providerConfiguration objectForKey:@"host"] forKey:@"apiHost"];
     [mutableContext setObject:[providerConfiguration objectForKey:@"port"] forKey:@"apiPort"];
     [mutableContext setObject:[providerConfiguration objectForKey:@"chatPath"] forKey:@"apiPath"];
+    [mutableContext setObject:[providerConfiguration objectForKey:@"requestHeaders"] forKey:@"requestHeaders"];
 
     /* Pantheon 2 request inputs, all optional. */
     if (minervaInfo != nil) {
@@ -3994,6 +4097,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     int apiPort = [[requestContext objectForKey:@"apiPort"] intValue];
     NSString *apiPath = [requestContext objectForKey:@"apiPath"];
     NSString *providerValue = [requestContext objectForKey:@"provider"];
+    NSDictionary *requestHeaders = [requestContext objectForKey:@"requestHeaders"];
     NSArray *messagesSnapshot = [requestContext objectForKey:@"messages"];
     NSString *systemPrompt = [requestContext objectForKey:@"systemPrompt"];
     NSString *conversationID = [requestContext objectForKey:@"conversationID"];
@@ -4088,6 +4192,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                                                   host:apiHost
                                                                   port:apiPort
                                                                   path:apiPath
+                                                               headers:requestHeaders
                                                          fallbackQuery:fallbackSearchQuery];
             }
 
@@ -4328,7 +4433,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                          waitUntilDone:NO];
 
     BOOL cancelled = NO;
-    BOOL reasoningRejected = NO;
+    BOOL reasoningLeftOut = NO;
     int statusCode = 0;
     NSString *errorMessage = nil;
     NSData *responseData = nil;
@@ -4347,6 +4452,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                          port:apiPort
                                          path:apiPath
                                  bearerAPIKey:apiKey
+                                      headers:requestHeaders
                                        target:self
                                      selector:@selector(enqueueStreamingText:)
                                    toolCalls:&toolCalls
@@ -4358,12 +4464,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             (errorMessage != nil &&
              [errorMessage isEqualToString:@"Request cancelled"]);
 
-        /* Pantheon 2: a model that rejects the reasoning level is asked again without it. */
+        /* Pantheon 2: a refused request with a reasoning level is asked again without it. */
         if (!cancelled && (statusCode == 400 || statusCode == 404 || statusCode == 422) &&
             (streamedReply == nil || [streamedReply length] == 0) &&
             [requestBody objectForKey:@"reasoning_effort"] != nil) {
             [requestBody removeObjectForKey:@"reasoning_effort"];
-            reasoningRejected = YES;
+            reasoningLeftOut = YES;
             jsonString = [GB1JSON stringify:requestBody];
             jsonData = [jsonString dataUsingEncoding:NSUTF8StringEncoding];
             statusCode = 0;
@@ -4378,6 +4484,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                                          port:apiPort
                                                          path:apiPath
                                                  bearerAPIKey:apiKey
+                                                      headers:requestHeaders
                                                        target:self
                                                      selector:@selector(enqueueStreamingText:)
                                                    toolCalls:&toolCalls
@@ -4406,6 +4513,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                                          port:apiPort
                                                          path:apiPath
                                                  bearerAPIKey:apiKey
+                                                      headers:requestHeaders
                                                        target:self
                                                      selector:@selector(enqueueStreamingText:)
                                                    toolCalls:&toolCalls
@@ -4464,6 +4572,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                                            host:apiHost
                                                            port:apiPort
                                                            path:apiPath
+                                                        headers:requestHeaders
                                                   fallbackQuery:fallbackSearchQuery];
                 NSString *fallbackStatus =
                     [NSString stringWithFormat:@"Pantheon: Searching for: %@", plannedQuery];
@@ -4521,8 +4630,11 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                              port:apiPort
                                              path:apiPath
                                      bearerAPIKey:apiKey
+                                          headers:requestHeaders
                                            target:self
                                          selector:@selector(enqueueStreamingText:)
+                                        toolCalls:NULL
+                                            usage:NULL
                                        statusCode:&statusCode
                                             error:&errorMessage];
             cancelled =
@@ -4648,6 +4760,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                              port:apiPort
                                              path:apiPath
                                      bearerAPIKey:apiKey
+                                          headers:requestHeaders
                                            target:self
                                          selector:@selector(enqueueStreamingText:)
                                        toolCalls:NULL
@@ -4691,7 +4804,9 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 
     /* Pantheon 2 result details. */
     [GB1Network setPatientLocalReceiveForCurrentThread:NO];
-    if (reasoningRejected) [result setObject:[NSNumber numberWithBool:YES] forKey:@"reasoningRejected"];
+    /* Only a reply actually made without the level is worth reporting. */
+    if (reasoningLeftOut && statusCode >= 200 && statusCode < 300)
+        [result setObject:[NSNumber numberWithBool:YES] forKey:@"reasoningLeftOut"];
     if (providerValue != nil) [result setObject:providerValue forKey:@"provider"];
     if (minervaInfo != nil) [result setObject:[NSNumber numberWithBool:YES] forKey:@"minerva"];
     if (discoveredMinerva != nil) [result setObject:discoveredMinerva forKey:@"discoveredMinerva"];
@@ -4813,7 +4928,11 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             noticeText = @"Response stopped by user.";
         }
     } else if (responseData == nil) {
-        noticeText = (transportError != nil) ? [NSString stringWithFormat:@"Connection failed: %@", transportError] : @"Connection failed: unknown error";
+        if (statusCode == 401) noticeText = @"Your API key was rejected (401). Check it under Preferences.";
+        else if (statusCode != 0 && (statusCode < 200 || statusCode >= 300) && transportError != nil)
+            noticeText = [NSString stringWithFormat:@"Request failed (%d): %@", statusCode, transportError];
+        else
+            noticeText = (transportError != nil) ? [NSString stringWithFormat:@"Connection failed: %@", transportError] : @"Connection failed: unknown error";
         /* Pantheon 2: Minerva set to this Mac but not answering; look on the network. */
         if ([resultProvider isEqualToString:kPantheonProviderMinerva]) [self offerNetworkMinervaAfterFailure];
     } else if (statusCode == 401) {
@@ -4942,16 +5061,9 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [self recordUsageFromResult:result conversation:targetConversation replyReceived:(replyContent != nil || restoredPreviousReply)];
     }
 
-    if ([[result objectForKey:@"reasoningRejected"] boolValue] && targetMessages != nil) {
-        NSString *rejectedModel = [result objectForKey:@"model"];
-        NSString *rejectedProvider = [result objectForKey:@"provider"];
-        NSString *reasoningNotice = @"This model did not accept the reasoning level, so Pantheon sent the message without it. The level for this model is back to Model Default.";
-        if (rejectedModel != nil && rejectedProvider != nil) {
-            NSMutableDictionary *levels = [NSMutableDictionary dictionaryWithDictionary:
-                [[NSUserDefaults standardUserDefaults] dictionaryForKey:kPantheonReasoningLevelsDefaultsKey]];
-            [levels removeObjectForKey:[NSString stringWithFormat:@"%@|%@", rejectedProvider, rejectedModel]];
-            [[NSUserDefaults standardUserDefaults] setObject:levels forKey:kPantheonReasoningLevelsDefaultsKey];
-        }
+    if ([[result objectForKey:@"reasoningLeftOut"] boolValue] && targetMessages != nil) {
+        /* The level is the user's setting: say what happened, change nothing. */
+        NSString *reasoningNotice = @"The request with your reasoning level was refused, and this reply was made without it. The model may not support that level. Your setting has not been changed; you can change it under Conversation > Reasoning.";
         [targetMessages addObject:[NSDictionary dictionaryWithObjectsAndKeys:@"notice", @"role", reasoningNotice, @"content", nil]];
         if (targetIsVisible) [self appendChatLineWithSender:@"Pantheon Notice" message:reasoningNotice];
     }
@@ -5288,6 +5400,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             @"Open Preferences… to choose Anthropic, Google, Locai Labs, OpenAI or Custom, then choose a default model. Enter an API key when the endpoint requires one. Custom endpoints may leave the key blank when unauthenticated access is permitted.\n\n"
              "Custom Base URLs may use HTTPS, or plain HTTP for a trusted local/LAN-hosted OpenAI-compatible server.\n\n"
              "Click Test / Refresh to verify the connection and retrieve the available model list.\n\n"
+             "For Anthropic, Workspace ID is optional. It is needed only when the API key belongs to the whole organisation rather than one workspace, and is sent only to Anthropic.\n\n"
              "The model selector at the bottom-right of the chat area allows a particular conversation to use Automatic, the default model or a named model. The choice is saved with that conversation.\n\n"
              "When supplied, the API key is stored in the macOS Keychain.\n\n"
              "ANTHROPIC COMPATIBILITY\n"
@@ -5361,7 +5474,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             @"Reasoning Level", @"title",
             @"Some models can think for longer before they answer. Choose Conversation > Reasoning to pick a level for the model in use: None, Minimal, Low, Medium or High.\n\n"
              "Model Default sends nothing, exactly as earlier versions of Pantheon did. The level is remembered for each provider and model.\n\n"
-             "Not every model offers reasoning levels, and not every model accepts every level. If a model refuses the level, Pantheon sends the message without it, says so, and sets that model back to Model Default. Some providers accept the setting but ignore it, and Pantheon cannot tell when they do.\n\n"
+             "Not every model offers reasoning levels, and not every model accepts every level. If a request with a level is refused, Pantheon sends the message again without it and tells you if that worked. Your setting is not changed. Some providers accept the setting but ignore it, and Pantheon cannot tell when they do.\n\n"
              "Higher levels are usually slower and, with cloud providers, cost more. Minerva has no reasoning levels.", @"body",
             nil],
 
@@ -5832,6 +5945,9 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     if (defaultModel == nil || [defaultModel length] == 0 || [defaultModel isEqualToString:kGB1AutomaticModelChoice]) defaultModel = kGB1APIModel;
     [conv setObject:defaultModel forKey:kGB1ConversationModelKey];
     [conv setObject:[self selectedAIProvider] forKey:kPantheonConversationProviderKey];
+    /* A provider without a built-in model starts from the user's saved choice, if any. */
+    if ([[self configurationForAIProvider:[self selectedAIProvider]] objectForKey:@"fallbackModel"] == nil)
+        [conv removeObjectForKey:kGB1ConversationModelKey];
     // Per-conversation request metadata is populated after the first send.
     // Older saved conversations simply lack these optional keys.
 
@@ -7797,7 +7913,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     if (saved != nil && [saved length] > 0 && ![saved isEqualToString:kGB1AutomaticModelChoice] && [models containsObject:saved]) {
         return saved;
     }
-    return [models objectAtIndex:0];
+    return ([models count] > 0) ? [models objectAtIndex:0] : nil;
 }
 
 - (void)populateModelPopup
@@ -7837,7 +7953,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSString *selected = currentConversation != nil ? [currentConversation objectForKey:kGB1ConversationModelKey] : nil;
     if (selected == nil || [selected length] == 0 || [selected isEqualToString:kGB1AutomaticModelChoice] || ![models containsObject:selected]) {
         selected = [self defaultNamedModel];
-        if (currentConversation != nil) [currentConversation setObject:selected forKey:kGB1ConversationModelKey];
+        if (currentConversation != nil && selected != nil) {
+            [currentConversation setObject:selected forKey:kGB1ConversationModelKey];
+        } else if ([[self conversationProvider:currentConversation] isEqualToString:[self selectedAIProvider]]) {
+            /* No model yet for this provider: do not keep another provider's. */
+            [currentConversation removeObjectForKey:kGB1ConversationModelKey];
+        }
     }
     NSMenuItem *item = nil;
     unsigned int selectedIndex;
@@ -7855,6 +7976,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     if (requestInFlight || currentConversation == nil) { NSBeep(); [self populateConversationModelPopup]; return; }
     NSString *model = [[conversationModelPopup selectedItem] representedObject];
     if (model == nil || [model length] == 0) model = [self defaultNamedModel];
+    if (model == nil) { NSBeep(); return; }
     [currentConversation setObject:model forKey:kGB1ConversationModelKey];
     [currentConversation setObject:[NSDate date] forKey:@"updatedAt"];
     [self scheduleConversationSave];
@@ -7934,7 +8056,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSDictionary *context = [[NSDictionary alloc]
         initWithObjectsAndKeys:key, @"apiKey", provider, @"provider",
             [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
-            [config objectForKey:@"modelsPath"], @"modelsPath", nil];
+            [config objectForKey:@"modelsPath"], @"modelsPath",
+            [self requestHeadersForAIProvider:provider workspaceID:[workspaceIDField stringValue]], @"requestHeaders", nil];
 
     [NSThread detachNewThreadSelector:
         @selector(performModelDiscoveryWithContext:)
@@ -7955,6 +8078,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                       port:[[requestContext objectForKey:@"port"] intValue]
                                       path:[requestContext objectForKey:@"modelsPath"]
                               bearerAPIKey:apiKey
+                                   headers:[requestContext objectForKey:@"requestHeaders"]
                                 statusCode:&status
                                      error:&error];
 
@@ -7988,6 +8112,9 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSData *data = [result objectForKey:@"data"];
     if (data == nil || status < 200 || status >= 300) {
         NSString *error = [result objectForKey:@"error"];
+        NSString *detail = [GB1Network providerErrorMessageFromBody:data];
+        if (error == nil && detail != nil) error = [NSString stringWithFormat:@"Connection failed (%d): %@", status, detail];
+        [apiStatusLabel setToolTip:error];
         [apiStatusLabel setStringValue:(status == 401 ? @"API key rejected (401)." : (error != nil ? error : [NSString stringWithFormat:@"Connection failed (%d).", status]))];
         /* Pantheon 2: Minerva not answering on this Mac; suggest Find. */
         if (status == 0 && [[result objectForKey:@"provider"] isEqualToString:kPantheonProviderMinerva] &&
@@ -8002,7 +8129,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     id parsed = [GB1JSON parseJSONData:data error:&parseError];
     NSArray *models = [self modelIdentifiersFromParsedResponse:parsed];
     if ([models count] == 0) {
-        [apiStatusLabel setStringValue:@"Connected, but no model identifiers were returned; using fallback."];
+        [apiStatusLabel setStringValue:@"Connected, but no model identifiers were returned."];
         return;
     }
 
@@ -8240,10 +8367,10 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         NSString *level = [self reasoningLevelForProvider:provider model:[self selectedModelIdentifier]];
         if (level == nil) level = @"";
         [menuItem setState:([[menuItem representedObject] isEqualToString:level] ? NSOnState : NSOffState)];
-        return (!requestInFlight && [self minervaInfoForCurrentConversation] == nil);
+        return (!requestInFlight && [self selectedModelIdentifier] != nil && [self minervaInfoForCurrentConversation] == nil);
     }
     if ([menuItem action] == @selector(showModelPrices:)) {
-        return (currentConversation != nil && [self minervaInfoForCurrentConversation] == nil);
+        return (currentConversation != nil && [self selectedModelIdentifier] != nil && [self minervaInfoForCurrentConversation] == nil);
     }
 
     if ([menuItem action] == @selector(stopSpeaking:)) {
@@ -8720,8 +8847,8 @@ constrainMaxCoordinate:(float)proposedMaximumPosition
                 (name != nil ? name : @"Minerva"),
                 [[self configurationForAIProvider:provider] objectForKey:@"host"]];
         } else {
-            [line appendFormat:@"%@: %@", provider, [self displayNameForModelIdentifier:model]];
-            [tip appendFormat:@"Provider: %@\nModel: %@", provider, model];
+            [line appendFormat:@"%@: %@", provider, (model != nil ? [self displayNameForModelIdentifier:model] : @"no model chosen")];
+            [tip appendFormat:@"Provider: %@\nModel: %@", provider, (model != nil ? model : @"not chosen")];
             if (level != nil) {
                 [line appendFormat:@", reasoning %@", level];
                 [tip appendFormat:@"\nReasoning level: %@ (sent as reasoning_effort)", level];
@@ -9068,8 +9195,11 @@ static BOOL GB1HostNameIsThisMac(NSString *host)
 {
     BOOL minerva = [provider isEqualToString:kPantheonProviderMinerva];
 
-    [customModelLabel setStringValue:(minerva ? @"On network:" : @"Custom model:")];
-    [customModelField setHidden:minerva];
+    BOOL workspace = [provider isEqualToString:kPantheonProviderAnthropic];
+
+    [customModelLabel setStringValue:(minerva ? @"On network:" : (workspace ? @"Workspace ID:" : @"Custom model:"))];
+    [customModelField setHidden:(minerva || workspace)];
+    [workspaceIDField setHidden:!workspace];
     [minervaNetworkPopup setHidden:!minerva];
     [minervaFindButton setHidden:!minerva];
     if (minerva) {
@@ -9947,7 +10077,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     if (userIndex < 0) { NSBeep(); return; }
 
     apiKey = [self apiKeyForConversationRequestOrPrompt:[self conversationProvider:currentConversation]];
-    if (apiKey == nil) return;
+    if (apiKey == nil || ![self confirmModelIsSelected]) return;
 
     removed = [conversationHistory subarrayWithRange:
         NSMakeRange(userIndex + 1, [conversationHistory count] - (userIndex + 1))];
@@ -9997,7 +10127,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     if (requestInFlight || source == nil || [conversationHistory count] == 0) { NSBeep(); return; }
     if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
     apiKey = [self apiKeyForConversationRequestOrPrompt:provider];
-    if (apiKey == nil) return;
+    if (apiKey == nil || ![self confirmModelIsSelected]) return;
     if (![title isKindOfClass:[NSString class]] || [title length] == 0) title = @"Untitled";
 
     for (i = 0; i < [conversationHistory count]; i++) {
@@ -10098,6 +10228,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     [aiProviderPopup release];
     [apiBaseURLField release];
     [customModelField release];
+    [workspaceIDField release];
     [apiKeyLabel release];
     /*
      * View ivars retain their original alloc ownership in addition to the

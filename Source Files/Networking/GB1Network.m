@@ -229,13 +229,27 @@ static void GB1CloseSocketSafely(int socketFD)
               statusCode:(int *)outStatusCode
                    error:(NSString **)errorMessage
 {
+    return [self postJSONData:jsonData toHost:host port:port path:path
+                 bearerAPIKey:apiKey headers:nil
+                   statusCode:outStatusCode error:errorMessage];
+}
+
++ (NSData *)postJSONData:(NSData *)jsonData
+                  toHost:(NSString *)host
+                    port:(int)port
+                    path:(NSString *)path
+            bearerAPIKey:(NSString *)apiKey
+                 headers:(NSDictionary *)headers
+              statusCode:(int *)outStatusCode
+                   error:(NSString **)errorMessage
+{
     return [self performRequestWithMethod:@"POST"
                                  jsonData:jsonData
                                    toHost:host
                                      port:port
                                      path:path
                              bearerAPIKey:apiKey
-                                  headers:nil
+                                  headers:headers
                                statusCode:outStatusCode
                                     error:errorMessage];
 }
@@ -247,13 +261,42 @@ static void GB1CloseSocketSafely(int socketFD)
              statusCode:(int *)outStatusCode
                   error:(NSString **)errorMessage
 {
+    return [self getFromHost:host port:port path:path
+                bearerAPIKey:apiKey headers:nil
+                  statusCode:outStatusCode error:errorMessage];
+}
+
+/* OpenAI-style {"error":{"message":...}}, or {"error":"..."}. Any provider. */
++ (NSString *)providerErrorMessageFromBody:(NSData *)body
+{
+    NSString *parseError = nil;
+    id parsed, error, message;
+
+    if (body == nil || [body length] == 0) return nil;
+    parsed = [GB1JSON parseJSONData:body error:&parseError];
+    if (![parsed isKindOfClass:[NSDictionary class]]) return nil;
+    error = [(NSDictionary *)parsed objectForKey:@"error"];
+    message = [error isKindOfClass:[NSDictionary class]] ? [(NSDictionary *)error objectForKey:@"message"] : error;
+    if (![message isKindOfClass:[NSString class]] || [(NSString *)message length] == 0) return nil;
+    if ([(NSString *)message length] > 1000) return [[(NSString *)message substringToIndex:1000] stringByAppendingString:@"..."];
+    return message;
+}
+
++ (NSData *)getFromHost:(NSString *)host
+                   port:(int)port
+                   path:(NSString *)path
+           bearerAPIKey:(NSString *)apiKey
+                headers:(NSDictionary *)headers
+             statusCode:(int *)outStatusCode
+                  error:(NSString **)errorMessage
+{
     return [self performRequestWithMethod:@"GET"
                                  jsonData:nil
                                    toHost:host
                                      port:port
                                      path:path
                              bearerAPIKey:apiKey
-                                  headers:nil
+                                  headers:headers
                                statusCode:outStatusCode
                                     error:errorMessage];
 }
@@ -1026,6 +1069,26 @@ static void GB1CloseSocketSafely(int socketFD)
                          statusCode:(int *)outStatusCode
                               error:(NSString **)errorMessage
 {
+    return [self postStreamingJSONData:jsonData toHost:host port:port path:path
+                          bearerAPIKey:apiKey headers:nil
+                                target:target selector:selector
+                             toolCalls:outToolCalls usage:outUsage
+                            statusCode:outStatusCode error:errorMessage];
+}
+
++ (NSString *)postStreamingJSONData:(NSData *)jsonData
+                             toHost:(NSString *)host
+                               port:(int)port
+                               path:(NSString *)path
+                       bearerAPIKey:(NSString *)apiKey
+                            headers:(NSDictionary *)headers
+                             target:(id)target
+                           selector:(SEL)selector
+                         toolCalls:(NSArray **)outToolCalls
+                             usage:(NSDictionary **)outUsage
+                         statusCode:(int *)outStatusCode
+                              error:(NSString **)errorMessage
+{
     int socketFD;
     GB1TLSConnection tls;
     BOOL useTLS;
@@ -1086,7 +1149,7 @@ static void GB1CloseSocketSafely(int socketFD)
                                               port:port
                                             useTLS:useTLS
                                       bearerAPIKey:apiKey
-                                           headers:nil
+                                           headers:headers
                                           jsonBody:jsonData];
 
     if (useTLS) {
@@ -1361,7 +1424,8 @@ static void GB1CloseSocketSafely(int socketFD)
         return [[fullReply copy] autorelease];
     }
 
-    if (readError != nil) {
+    /* An error status that arrived is the answer, even if the connection then ended badly. */
+    if (readError != nil && !(headersParsed && (statusCode < 200 || statusCode >= 300))) {
         if (errorMessage != NULL) {
             *errorMessage = readError;
         }
@@ -1377,7 +1441,11 @@ static void GB1CloseSocketSafely(int socketFD)
 
     if (statusCode < 200 || statusCode >= 300) {
         if (errorMessage != NULL) {
-            *errorMessage = [NSString stringWithFormat:
+            NSData *errorBody = nil;
+            NSString *detail = nil;
+            if ([self parseHTTPResponse:wire statusCode:NULL body:&errorBody error:NULL])
+                detail = [self providerErrorMessageFromBody:errorBody];
+            *errorMessage = (detail != nil) ? detail : [NSString stringWithFormat:
                 @"Streaming request failed with status %d", statusCode];
         }
         return nil;

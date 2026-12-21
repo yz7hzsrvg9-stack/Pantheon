@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Not yet built with Xcode 3.1.4 or tried against the live Anthropic service.
+
+- **Anthropic Workspace ID** (optional, Anthropic only): a field in Preferences, sent as the `anthropic-workspace-id` header with every request to Anthropic (model list, Test / Refresh, chat, search query and image requests). Anthropic requires it when an API key belongs to the whole organisation. Left blank, no header is sent; no other provider ever receives it.
+- **No built-in Anthropic model**: the model comes from Anthropic's model list and the user's choice. With none chosen, Pantheon asks for one instead of sending. Saved choices are kept.
+- **Provider error messages**: when a request, model refresh or image request is refused, Pantheon shows the provider's own explanation. Before, streaming replies showed only a status number.
+- **Reasoning level**: a refused request is still sent again without the level, but the setting is no longer reset, and the notice appears only if the second request worked.
+- **Web search query**: if a provider's error names `temperature` or `max_tokens`, the query is asked for again without that setting. Other errors are not retried.
+
 ## 2.0 — 21 December 2026
 
 Built with Xcode 3.1.4 and tested by the owner on a Power Mac G5, and on a second Mac with Minerva shared over the network.

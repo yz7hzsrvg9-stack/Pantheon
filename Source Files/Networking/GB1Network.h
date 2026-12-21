@@ -32,6 +32,16 @@
               statusCode:(int *)outStatusCode
                    error:(NSString **)errorMessage;
 
+/* The headers: forms add request headers beside Authorization; nil or empty adds none. */
++ (NSData *)postJSONData:(NSData *)jsonData
+                  toHost:(NSString *)host
+                    port:(int)port
+                    path:(NSString *)path
+            bearerAPIKey:(NSString *)apiKey
+                 headers:(NSDictionary *)headers
+              statusCode:(int *)outStatusCode
+                   error:(NSString **)errorMessage;
+
 + (NSString *)postStreamingJSONData:(NSData *)jsonData
                              toHost:(NSString *)host
                                port:(int)port
@@ -65,12 +75,36 @@
                          statusCode:(int *)outStatusCode
                               error:(NSString **)errorMessage;
 
++ (NSString *)postStreamingJSONData:(NSData *)jsonData
+                             toHost:(NSString *)host
+                               port:(int)port
+                               path:(NSString *)path
+                       bearerAPIKey:(NSString *)apiKey
+                            headers:(NSDictionary *)headers
+                             target:(id)target
+                           selector:(SEL)selector
+                         toolCalls:(NSArray **)outToolCalls
+                             usage:(NSDictionary **)outUsage
+                         statusCode:(int *)outStatusCode
+                              error:(NSString **)errorMessage;
+
 + (NSData *)getFromHost:(NSString *)host
                    port:(int)port
                    path:(NSString *)path
            bearerAPIKey:(NSString *)apiKey
              statusCode:(int *)outStatusCode
                   error:(NSString **)errorMessage;
+
++ (NSData *)getFromHost:(NSString *)host
+                   port:(int)port
+                   path:(NSString *)path
+           bearerAPIKey:(NSString *)apiKey
+                headers:(NSDictionary *)headers
+             statusCode:(int *)outStatusCode
+                  error:(NSString **)errorMessage;
+
+/* The provider's own explanation in an error response body, or nil. */
++ (NSString *)providerErrorMessageFromBody:(NSData *)body;
 
 + (NSData *)getFromHost:(NSString *)host
                    port:(int)port

@@ -230,6 +230,7 @@
     // Bonjour discovery of Minerva (Minerva provider only). The search runs
     // on the main run loop for a few seconds; no threads are involved.
     NSTextField *customModelLabel;
+    NSTextField *workspaceIDField;   /* Anthropic only; shares the custom model row */
     NSPopUpButton *minervaNetworkPopup;
     NSButton *minervaFindButton;
     NSNetServiceBrowser *minervaBrowser;
