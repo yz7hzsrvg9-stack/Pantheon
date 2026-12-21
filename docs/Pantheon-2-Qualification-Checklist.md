@@ -57,6 +57,18 @@ Use test conversations, not personal ones. Before starting, back up `~/Library/A
 - [ ] With the network off, model Minerva, External Knowledge On. **See:** the lookup fails plainly and Minerva still answers.
 - [ ] A wrong Tavily key. **See:** a clear notice; chat still works.
 
+## 6a. Minerva on another Mac (Bonjour)
+
+On the MacBook, Minerva with "Let other Macs on this network use Minerva" ticked. On another Mac, in Terminal, `dns-sd -B _minerva._tcp` lists it (Control-C to stop).
+
+- [ ] Other Mac: Preferences, Minerva, **Find**. **See:** after about five seconds the menu lists the MacBook by name and the address becomes `http://david-robinsons-macbook.local:8642/v1`. Test / Refresh succeeds; a message gets a reply.
+- [ ] Other Mac: choose **This Mac** in the menu. **See:** the address returns to `http://localhost:8642/v1`. Type an address by hand. **See:** typing still works and the menu says "Address typed above".
+- [ ] Other Mac, Minerva set to This Mac with no Minerva running there: send a message. **See:** "Connection failed", then an offer to use the MacBook's Minerva. **Use It**, then send again. **See:** a reply. The offer comes only once per launch.
+- [ ] MacBook itself: **Find**. **See:** "Only this Mac's Minerva was found" (or the other Macs), with This Mac still chosen; Test / Refresh succeeds.
+- [ ] Sharing off in Minerva: **Find**. **See:** "No Minerva found. Is sharing on in Minerva? See Help."
+- [ ] Tiger (iBook G3): Find works the same way.
+- [ ] Other providers: the Custom model row looks and works as before.
+
 ## 7. Display and Tiger
 
 - [ ] At 1280 × 800: the status line, model menu and buttons readable; nothing overlaps.

@@ -226,6 +226,17 @@
     NSTextField *pricesInputField;
     NSTextField *pricesOutputField;
     NSTextField *pricesCurrencyField;
+
+    // Bonjour discovery of Minerva (Minerva provider only). The search runs
+    // on the main run loop for a few seconds; no threads are involved.
+    NSTextField *customModelLabel;
+    NSPopUpButton *minervaNetworkPopup;
+    NSButton *minervaFindButton;
+    NSNetServiceBrowser *minervaBrowser;
+    NSMutableArray *minervaPendingServices;
+    NSMutableArray *minervaFoundEntries;
+    int minervaSearchPurpose;   // 0 none, 1 Preferences, 2 offer after failure
+    BOOL minervaOfferMade;      // the offer is made at most once per launch
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification;

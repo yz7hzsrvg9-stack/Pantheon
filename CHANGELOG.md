@@ -1,6 +1,13 @@
 # Changelog
 
-## 2.0 — candidate, not yet qualified on native hardware
+## Unreleased — Bonjour discovery of Minerva, not yet tested on native hardware
+
+- **Find Minerva on the network** (Minerva provider only): in Preferences, the row below the API base URL becomes "On network:", with a menu and a **Find** button. Find looks for Minerva's Bonjour announcement (`_minerva._tcp`) for five seconds, lists each Mac found by its computer name, and fills in the address (`http://<name>.local:<port><path>`, from the resolved host name and the TXT record's `path`, `/v1` if absent). If exactly one other Mac is found while this Mac is chosen, its address is filled in at once. The Mac running Minerva sees its own announcement and shows it as "This Mac" (`localhost`). The address field stays editable.
+- **Offer after a failed request**: when Minerva is set to this Mac and does not answer, Pantheon looks on the network once per launch and, if it finds Minerva elsewhere, offers to use it. Test / Refresh suggests Find in the same case.
+- Help explains Minerva on another Mac, including the firewall setting for `minerva-server`.
+- Other providers, and the Custom provider's row, are unchanged.
+
+## 2.0 — built and tested by the owner on a Power Mac G5, 21 December 2026
 
 Everything new is optional. With no new choice made, every request a 1.1 user sends is the same as in 1.1, and existing conversations and settings are read unchanged (new information is stored as extra keys that 1.1 ignores; no migration).
 

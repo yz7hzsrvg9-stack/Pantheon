@@ -19,6 +19,12 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <ifaddrs.h>
+
+static BOOL GB1MinervaURLIsThisMac(NSString *url); /* Pantheon 2, defined below */
 
 // Locai API connection details, per the Early Access Guide.
 #define kGB1APIHost @"api.locai.computer"
@@ -649,6 +655,17 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (void)streamingProgress:(NSDictionary *)progress;
 - (void)showStreamingProgress:(NSDictionary *)progress;
 - (void)showSearchAnswerNotice:(NSDictionary *)info;
+- (void)updateMinervaNetworkControlsForProvider:(NSString *)provider;
+- (void)rebuildMinervaNetworkPopup;
+- (void)minervaNetworkChoiceChanged:(id)sender;
+- (void)findMinervaOnNetwork:(id)sender;
+- (void)startMinervaSearchForPurpose:(int)purpose;
+- (void)stopMinervaSearch;
+- (void)finishMinervaSearch;
+- (NSDictionary *)minervaEntryForResolvedService:(NSNetService *)service;
+- (void)presentMinervaSearchResultsInPreferences:(NSArray *)entries;
+- (void)offerNetworkMinervaAfterFailure;
+- (void)offerNetworkMinervaFromResults:(NSArray *)entries;
 - (NSString *)localTimeNote;
 - (id)requestCopyOfMessage:(NSDictionary *)message forMinerva:(BOOL)minerva;
 - (NSArray *)boundedRequestMessages:(NSArray *)messages minervaInfo:(NSDictionary *)info systemPrompt:(NSString *)systemPrompt leftOut:(BOOL *)leftOut;
@@ -862,6 +879,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
             @"%@ uses Pantheon's OpenAI-compatible Chat Completions layer. "
              "Available features depend on the selected provider and model.", provider]];
     }
+    [self updateMinervaNetworkControlsForProvider:provider];
 }
 
 
@@ -932,6 +950,14 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
         editingMessageIndex = -1;
         editingSavedInput = nil;
         pricesSheet = nil;
+        customModelLabel = nil;
+        minervaNetworkPopup = nil;
+        minervaFindButton = nil;
+        minervaBrowser = nil;
+        minervaPendingServices = [[NSMutableArray alloc] init];
+        minervaFoundEntries = [[NSMutableArray alloc] init];
+        minervaSearchPurpose = 0;
+        minervaOfferMade = NO;
 
         // registerDefaults: is available on Tiger and supplies values only
         // when the user has not saved a preference yet.
@@ -2167,11 +2193,26 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     apiBaseURLField = [[NSTextField alloc] initWithFrame:NSMakeRect(130.0, 776.0, 270.0, 24.0)];
     [apiBaseURLField setFont:[NSFont fontWithName:@"Lucida Grande" size:11.0]]; [contentView addSubview:apiBaseURLField];
 
-    NSTextField *customModelLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(20.0, 746.0, 105.0, 20.0)];
+    customModelLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(20.0, 746.0, 105.0, 20.0)];
     [customModelLabel setStringValue:@"Custom model:"]; [customModelLabel setEditable:NO]; [customModelLabel setSelectable:NO];
-    [customModelLabel setBezeled:NO]; [customModelLabel setDrawsBackground:NO]; [contentView addSubview:customModelLabel]; [customModelLabel release];
+    [customModelLabel setBezeled:NO]; [customModelLabel setDrawsBackground:NO]; [contentView addSubview:customModelLabel];
+    /* customModelLabel is released in -dealloc (Pantheon 2 reuses it for Minerva). */
     customModelField = [[NSTextField alloc] initWithFrame:NSMakeRect(130.0, 742.0, 270.0, 24.0)];
     [customModelField setFont:[NSFont fontWithName:@"Lucida Grande" size:11.0]]; [contentView addSubview:customModelField];
+
+    /* Pantheon 2: for Minerva only, this row finds Minerva on the network. */
+    minervaNetworkPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(127.0, 740.0, 180.0, 26.0) pullsDown:NO];
+    [minervaNetworkPopup setTarget:self];
+    [minervaNetworkPopup setAction:@selector(minervaNetworkChoiceChanged:)];
+    [minervaNetworkPopup setHidden:YES];
+    [contentView addSubview:minervaNetworkPopup];
+    minervaFindButton = [[NSButton alloc] initWithFrame:NSMakeRect(310.0, 738.0, 90.0, 28.0)];
+    [minervaFindButton setTitle:@"Find"];
+    [minervaFindButton setBezelStyle:NSRoundedBezelStyle];
+    [minervaFindButton setTarget:self];
+    [minervaFindButton setAction:@selector(findMinervaOnNetwork:)];
+    [minervaFindButton setHidden:YES];
+    [contentView addSubview:minervaFindButton];
 
     NSTextField *modelLabel = [[NSTextField alloc] initWithFrame:NSMakeRect(20.0, 714.0, 100.0, 20.0)];
     [modelLabel setStringValue:@"Model:"]; [modelLabel setEditable:NO]; [modelLabel setSelectable:NO];
@@ -2687,6 +2728,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 - (void)preferencesSheetDidEnd:(NSWindow *)sheet returnCode:(int)returnCode contextInfo:(void *)contextInfo
 {
     [sheet orderOut:self];
+    if (minervaSearchPurpose == 1) [self stopMinervaSearch];
 
     if (returnCode == NSOKButton) {
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -4772,6 +4814,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         }
     } else if (responseData == nil) {
         noticeText = (transportError != nil) ? [NSString stringWithFormat:@"Connection failed: %@", transportError] : @"Connection failed: unknown error";
+        /* Pantheon 2: Minerva set to this Mac but not answering; look on the network. */
+        if ([resultProvider isEqualToString:kPantheonProviderMinerva]) [self offerNetworkMinervaAfterFailure];
     } else if (statusCode == 401) {
         noticeText = @"Your API key was rejected (401). Check it under Preferences.";
     } else if (statusCode == 429) {
@@ -5272,7 +5316,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
              "1. Open Minerva and wait until it says it is ready for Pantheon.\n"
              "2. In Pantheon, open Preferences…, choose Minerva as the AI provider and click Test / Refresh. Pantheon recognises Minerva from its own model list, and offers Minerva Lite, Minerva Flex or both, as chosen in Minerva's window.\n"
              "3. Click Save.\n\n"
-             "The address is normally http://localhost:8642/v1. For Minerva on another Mac, turn on sharing in Minerva's window and type that Mac's address in the API base URL field, for example http://192.168.1.20:8642/v1.\n\n"
+             "The address is normally http://localhost:8642/v1, which means Minerva on this Mac.\n\n"
+             "MINERVA ON ANOTHER MAC\n"
+             "1. On the Mac running Minerva, tick \"Let other Macs on this network use Minerva\" in Minerva's window.\n"
+             "2. If that Mac's firewall is on, allow incoming connections for minerva-server (on Leopard: System Preferences > Security > Firewall).\n"
+             "3. In Pantheon, open Preferences…, choose Minerva and click Find. After a few seconds the menu beside it lists the Minervas found on the network; choose one and its address is filled in. Then click Test / Refresh.\n"
+             "If Minerva is set to this Mac and does not answer, Pantheon also looks on the network and offers any Minerva it finds. You can still type an address yourself, for example http://my-mac.local:8642/v1 or http://192.168.1.20:8642/v1.\n\n"
              "OFFLINE\n"
              "With Minerva on the same Mac, conversations need no Internet connection. Pantheon sends nothing to the cloud for them unless External Knowledge searches the web.\n\n"
              "SPEED\n"
@@ -7940,6 +7989,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     if (data == nil || status < 200 || status >= 300) {
         NSString *error = [result objectForKey:@"error"];
         [apiStatusLabel setStringValue:(status == 401 ? @"API key rejected (401)." : (error != nil ? error : [NSString stringWithFormat:@"Connection failed (%d).", status]))];
+        /* Pantheon 2: Minerva not answering on this Mac; suggest Find. */
+        if (status == 0 && [[result objectForKey:@"provider"] isEqualToString:kPantheonProviderMinerva] &&
+            GB1MinervaURLIsThisMac([apiBaseURLField stringValue])) {
+            [apiStatusLabel setStringValue:[NSString stringWithFormat:
+                @"%@. Click Find to look on the network.", (error != nil ? error : @"No answer")]];
+        }
         return;
     }
 
@@ -8928,7 +8983,363 @@ constrainMaxCoordinate:(float)proposedMaximumPosition
     }
 }
 
+/* --- Pantheon 2: Bonjour discovery of Minerva (Tiger-safe C helpers) --- */
+
+#define kPantheonMinervaServiceType @"_minerva._tcp."
+#define kPantheonMinervaSearchSeconds 5.0
+
+static BOOL GB1MinervaURLIsThisMac(NSString *url)
+{
+    NSString *lower = [url lowercaseString];
+    if (lower == nil) return NO;
+    return ([lower rangeOfString:@"://localhost"].location != NSNotFound ||
+            [lower rangeOfString:@"://127.0.0.1"].location != NSNotFound ||
+            [lower rangeOfString:@"://[::1]"].location != NSNotFound);
+}
+
+static NSString *GB1TrimmedHostName(NSString *host)
+{
+    if (host == nil) return nil;
+    while ([host hasSuffix:@"."]) host = [host substringToIndex:[host length] - 1];
+    return [host lowercaseString];
+}
+
+/* The port from a resolved service's socket addresses (NSNetService -port is 10.5+). */
+static int GB1PortFromNetServiceAddresses(NSArray *addresses)
+{
+    unsigned int i;
+    for (i = 0; i < [addresses count]; i++) {
+        NSData *data = [addresses objectAtIndex:i];
+        const struct sockaddr *address = (const struct sockaddr *)[data bytes];
+        if (address == NULL) continue;
+        if (address->sa_family == AF_INET && [data length] >= sizeof(struct sockaddr_in)) {
+            return (int)ntohs(((const struct sockaddr_in *)address)->sin_port);
+        }
+        if (address->sa_family == AF_INET6 && [data length] >= sizeof(struct sockaddr_in6)) {
+            return (int)ntohs(((const struct sockaddr_in6 *)address)->sin6_port);
+        }
+    }
+    return 0;
+}
+
+/* YES when any resolved IPv4 address belongs to one of this Mac's interfaces. */
+static BOOL GB1AddressesBelongToThisMac(NSArray *addresses)
+{
+    struct ifaddrs *interfaces = NULL;
+    struct ifaddrs *item;
+    unsigned int i;
+    BOOL match = NO;
+
+    if (getifaddrs(&interfaces) != 0) return NO;
+    for (i = 0; i < [addresses count] && !match; i++) {
+        NSData *data = [addresses objectAtIndex:i];
+        const struct sockaddr *address = (const struct sockaddr *)[data bytes];
+        if (address == NULL || address->sa_family != AF_INET ||
+            [data length] < sizeof(struct sockaddr_in)) continue;
+        for (item = interfaces; item != NULL; item = item->ifa_next) {
+            if (item->ifa_addr == NULL || item->ifa_addr->sa_family != AF_INET) continue;
+            if (((const struct sockaddr_in *)item->ifa_addr)->sin_addr.s_addr ==
+                ((const struct sockaddr_in *)address)->sin_addr.s_addr) {
+                match = YES;
+                break;
+            }
+        }
+    }
+    freeifaddrs(interfaces);
+    return match;
+}
+
+static BOOL GB1HostNameIsThisMac(NSString *host)
+{
+    NSString *mine = GB1TrimmedHostName([[NSProcessInfo processInfo] hostName]);
+    host = GB1TrimmedHostName(host);
+    if (host == nil || mine == nil || [mine length] == 0) return NO;
+    if ([host isEqualToString:mine]) return YES;
+    if (![mine hasSuffix:@".local"] &&
+        [host isEqualToString:[mine stringByAppendingString:@".local"]]) return YES;
+    return NO;
+}
+
 #pragma mark - Pantheon 2
+
+/* --- Bonjour discovery of Minerva (Minerva provider only) --- */
+
+- (void)updateMinervaNetworkControlsForProvider:(NSString *)provider
+{
+    BOOL minerva = [provider isEqualToString:kPantheonProviderMinerva];
+
+    [customModelLabel setStringValue:(minerva ? @"On network:" : @"Custom model:")];
+    [customModelField setHidden:minerva];
+    [minervaNetworkPopup setHidden:!minerva];
+    [minervaFindButton setHidden:!minerva];
+    if (minerva) {
+        [self rebuildMinervaNetworkPopup];
+    } else if (minervaSearchPurpose == 1) {
+        [self stopMinervaSearch];
+    }
+}
+
+- (void)rebuildMinervaNetworkPopup
+{
+    NSString *current = [[apiBaseURLField stringValue]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    int selectIndex = -1;
+    unsigned int i;
+
+    [minervaNetworkPopup removeAllItems];
+    [minervaNetworkPopup addItemWithTitle:@"This Mac"];
+    [[minervaNetworkPopup lastItem] setRepresentedObject:kPantheonMinervaDefaultBaseURL];
+    if ([current caseInsensitiveCompare:kPantheonMinervaDefaultBaseURL] == NSOrderedSame) selectIndex = 0;
+
+    for (i = 0; i < [minervaFoundEntries count]; i++) {
+        NSDictionary *entry = [minervaFoundEntries objectAtIndex:i];
+        NSString *url = [entry objectForKey:@"url"];
+        if ([[entry objectForKey:@"thisMac"] boolValue] &&
+            [url caseInsensitiveCompare:kPantheonMinervaDefaultBaseURL] == NSOrderedSame) continue;
+        [minervaNetworkPopup addItemWithTitle:[entry objectForKey:@"name"]];
+        [[minervaNetworkPopup lastItem] setRepresentedObject:url];
+        if (selectIndex < 0 && [current caseInsensitiveCompare:url] == NSOrderedSame) {
+            selectIndex = [minervaNetworkPopup numberOfItems] - 1;
+        }
+    }
+
+    if (selectIndex < 0) {
+        /* A typed address that the search did not find: leave it as it is. */
+        [minervaNetworkPopup insertItemWithTitle:@"Address typed above" atIndex:0];
+        selectIndex = 0;
+    }
+    [minervaNetworkPopup selectItemAtIndex:selectIndex];
+}
+
+- (void)minervaNetworkChoiceChanged:(id)sender
+{
+    NSString *url = [[minervaNetworkPopup selectedItem] representedObject];
+
+    if (url == nil) return;
+    [apiBaseURLField setStringValue:url];
+    [apiStatusLabel setStringValue:[NSString stringWithFormat:
+        @"%@ chosen. Click Test / Refresh.", [[minervaNetworkPopup selectedItem] title]]];
+}
+
+- (void)findMinervaOnNetwork:(id)sender
+{
+    [self startMinervaSearchForPurpose:1];
+    [minervaFindButton setEnabled:NO];
+    [apiStatusLabel setStringValue:@"Looking for Minerva on this network…"];
+}
+
+- (void)startMinervaSearchForPurpose:(int)purpose
+{
+    NSArray *modes = [NSArray arrayWithObjects:NSDefaultRunLoopMode, NSModalPanelRunLoopMode, nil];
+
+    [self stopMinervaSearch];
+    [minervaFoundEntries removeAllObjects];
+    minervaSearchPurpose = purpose;
+
+    minervaBrowser = [[NSNetServiceBrowser alloc] init];
+    [minervaBrowser setDelegate:(id)self];
+    [minervaBrowser scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSModalPanelRunLoopMode];
+    [minervaBrowser searchForServicesOfType:kPantheonMinervaServiceType inDomain:@"local."];
+
+    [self performSelector:@selector(finishMinervaSearch)
+               withObject:nil
+               afterDelay:kPantheonMinervaSearchSeconds
+                  inModes:modes];
+}
+
+- (void)stopMinervaSearch
+{
+    unsigned int i;
+
+    [NSObject cancelPreviousPerformRequestsWithTarget:self
+                                             selector:@selector(finishMinervaSearch)
+                                               object:nil];
+    if (minervaBrowser != nil) {
+        [minervaBrowser setDelegate:nil];
+        [minervaBrowser stop];
+        [minervaBrowser release];
+        minervaBrowser = nil;
+    }
+    for (i = 0; i < [minervaPendingServices count]; i++) {
+        NSNetService *service = [minervaPendingServices objectAtIndex:i];
+        [service setDelegate:nil];
+        [service stop];
+    }
+    [minervaPendingServices removeAllObjects];
+    minervaSearchPurpose = 0;
+    [minervaFindButton setEnabled:YES];
+}
+
+- (void)finishMinervaSearch
+{
+    int purpose = minervaSearchPurpose;
+    NSArray *entries = [NSArray arrayWithArray:minervaFoundEntries];
+
+    [self stopMinervaSearch];
+    if (purpose == 1) [self presentMinervaSearchResultsInPreferences:entries];
+    else if (purpose == 2) [self offerNetworkMinervaFromResults:entries];
+}
+
+- (void)netServiceBrowser:(NSNetServiceBrowser *)browser
+           didFindService:(NSNetService *)service
+               moreComing:(BOOL)moreComing
+{
+    if (browser != minervaBrowser || service == nil) return;
+    [minervaPendingServices addObject:service];
+    [service setDelegate:(id)self];
+    [service scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSModalPanelRunLoopMode];
+    [service resolveWithTimeout:(kPantheonMinervaSearchSeconds - 1.0)];
+}
+
+- (void)netServiceDidResolveAddress:(NSNetService *)service
+{
+    NSDictionary *entry;
+    unsigned int i;
+
+    if ([minervaPendingServices indexOfObjectIdenticalTo:service] == NSNotFound) return;
+    entry = [self minervaEntryForResolvedService:service];
+    if (entry == nil) return;
+    /* One entry per Mac, even when it is seen on several interfaces. */
+    for (i = 0; i < [minervaFoundEntries count]; i++) {
+        NSDictionary *known = [minervaFoundEntries objectAtIndex:i];
+        if ([[known objectForKey:@"url"] isEqualToString:[entry objectForKey:@"url"]] ||
+            [[known objectForKey:@"name"] isEqualToString:[entry objectForKey:@"name"]]) return;
+    }
+    [minervaFoundEntries addObject:entry];
+}
+
+- (void)netService:(NSNetService *)service didNotResolve:(NSDictionary *)errorDict
+{
+    /* Nothing to do: an unresolved service is simply not offered. */
+}
+
+- (NSDictionary *)minervaEntryForResolvedService:(NSNetService *)service
+{
+    NSString *host = [service hostName];
+    NSArray *addresses = [service addresses];
+    NSString *path = @"/v1";
+    NSString *name = [service name];
+    NSData *txt = [service TXTRecordData];
+    NSString *url;
+    BOOL thisMac;
+    int port;
+
+    while (host != nil && [host hasSuffix:@"."]) host = [host substringToIndex:[host length] - 1];
+    if (host == nil || [host length] == 0) return nil;
+    port = GB1PortFromNetServiceAddresses(addresses);
+    if (port <= 0) port = 8642;
+
+    if (txt != nil && [txt length] > 0) {
+        NSDictionary *record = [NSNetService dictionaryFromTXTRecordData:txt];
+        NSData *pathData = [record objectForKey:@"path"];
+        if ([pathData isKindOfClass:[NSData class]] && [pathData length] > 0) {
+            NSString *value = [[[NSString alloc] initWithData:pathData encoding:NSUTF8StringEncoding] autorelease];
+            if ([value hasPrefix:@"/"]) path = value;
+        }
+    }
+
+    thisMac = (GB1HostNameIsThisMac(host) || GB1AddressesBelongToThisMac(addresses));
+    if (thisMac) {
+        url = [NSString stringWithFormat:@"http://localhost:%d%@", port, path];
+        name = @"This Mac";
+    } else {
+        url = [NSString stringWithFormat:@"http://%@:%d%@", host, port, path];
+    }
+    if (name == nil || [name length] == 0) name = host;
+
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        name, @"name", url, @"url", [NSNumber numberWithBool:thisMac], @"thisMac", nil];
+}
+
+- (void)presentMinervaSearchResultsInPreferences:(NSArray *)entries
+{
+    NSMutableArray *others = [NSMutableArray array];
+    BOOL thisMacFound = NO;
+    unsigned int i;
+    NSString *current = [[apiBaseURLField stringValue]
+        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+
+    for (i = 0; i < [entries count]; i++) {
+        NSDictionary *entry = [entries objectAtIndex:i];
+        if ([[entry objectForKey:@"thisMac"] boolValue]) thisMacFound = YES;
+        else [others addObject:entry];
+    }
+
+    /* One Minerva elsewhere and this Mac chosen: fill its address in. */
+    if ([others count] == 1 && ([current length] == 0 || GB1MinervaURLIsThisMac(current))) {
+        [apiBaseURLField setStringValue:[[others objectAtIndex:0] objectForKey:@"url"]];
+    }
+    [self rebuildMinervaNetworkPopup];
+
+    if ([others count] == 0) {
+        [apiStatusLabel setStringValue:(thisMacFound ?
+            @"Only this Mac's Minerva was found on the network." :
+            @"No Minerva found. Is sharing on in Minerva? See Help.")];
+    } else if ([others count] == 1) {
+        [apiStatusLabel setStringValue:[NSString stringWithFormat:
+            @"Found %@. Click Test / Refresh.", [[others objectAtIndex:0] objectForKey:@"name"]]];
+    } else {
+        [apiStatusLabel setStringValue:[NSString stringWithFormat:
+            @"Found %d Minervas. Choose one, then click Test / Refresh.", (int)[others count]]];
+    }
+}
+
+- (void)offerNetworkMinervaAfterFailure
+{
+    NSString *url = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonMinervaBaseURLDefaultsKey];
+
+    if (minervaOfferMade || minervaSearchPurpose != 0) return;
+    if (url == nil || [url length] == 0) url = kPantheonMinervaDefaultBaseURL;
+    if (!GB1MinervaURLIsThisMac(url)) return;
+    minervaOfferMade = YES;
+    [self startMinervaSearchForPurpose:2];
+}
+
+- (void)offerNetworkMinervaFromResults:(NSArray *)entries
+{
+    NSMutableArray *others = [NSMutableArray array];
+    NSAlert *alert;
+    unsigned int i;
+
+    for (i = 0; i < [entries count]; i++) {
+        NSDictionary *entry = [entries objectAtIndex:i];
+        if (![[entry objectForKey:@"thisMac"] boolValue]) [others addObject:entry];
+    }
+    if ([others count] == 0 || [window attachedSheet] != nil) return;
+
+    alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText:@"Minerva is not answering on this Mac"];
+    if ([others count] == 1) {
+        NSDictionary *entry = [others objectAtIndex:0];
+        [alert setInformativeText:[NSString stringWithFormat:
+            @"Pantheon found Minerva on another Mac on this network: %@.\n\n"
+             "Use it for Minerva from now on? You can change this in Preferences.",
+            [entry objectForKey:@"name"]]];
+        [alert addButtonWithTitle:@"Use It"];
+        [alert addButtonWithTitle:@"Not Now"];
+        if ([alert runModal] == NSAlertFirstButtonReturn) {
+            NSString *text = [NSString stringWithFormat:
+                @"Minerva is now set to %@ (%@). Send your message again.",
+                [entry objectForKey:@"name"], [entry objectForKey:@"url"]];
+            NSMutableArray *messages = [currentConversation objectForKey:@"messages"];
+            [[NSUserDefaults standardUserDefaults] setObject:[entry objectForKey:@"url"]
+                                                      forKey:kPantheonMinervaBaseURLDefaultsKey];
+            [[NSUserDefaults standardUserDefaults] synchronize];
+            if (messages != nil) {
+                [messages addObject:[NSDictionary dictionaryWithObjectsAndKeys:
+                    @"notice", @"role", text, @"content", nil]];
+            }
+            [self appendChatLineWithSender:@"Pantheon Notice" message:text];
+        }
+    } else {
+        [alert setInformativeText:[NSString stringWithFormat:
+            @"Pantheon found Minerva on %d other Macs on this network. "
+             "Open Preferences, choose Minerva and click Find to pick one.", (int)[others count]]];
+        [alert addButtonWithTitle:@"Open Preferences"];
+        [alert addButtonWithTitle:@"Not Now"];
+        if ([alert runModal] == NSAlertFirstButtonReturn) [self showPreferencesSheet];
+    }
+}
 
 /*
  * Pantheon 2 additions. Everything here is reached only through a new menu
@@ -9718,6 +10129,12 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     [aboutWindow release];
     [editingSavedInput release];
     [pricesSheet release];
+    [self stopMinervaSearch];
+    [customModelLabel release];
+    [minervaNetworkPopup release];
+    [minervaFindButton release];
+    [minervaPendingServices release];
+    [minervaFoundEntries release];
     if (streamingDrainTimer != nil) {
         [streamingDrainTimer invalidate];
         streamingDrainTimer = nil;

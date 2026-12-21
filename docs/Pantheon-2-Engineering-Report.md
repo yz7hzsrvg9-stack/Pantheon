@@ -48,10 +48,16 @@ Pantheon keeps each Minerva request's text stable from turn to turn so that save
 
 ## Not done in this pass
 
-- **Bonjour discovery** of Minerva (the plan's "no address to type"): the default address covers Minerva on the same Mac; another Mac's Minerva is reached by typing its address.
+- **Bonjour discovery** of Minerva: added after the owner's G5 sign-off. See the next section.
 - **Pantheon Code's model-selection layout and Help viewer:** not adopted. The status line now names the provider and model, and the existing Help window has the new topics.
 - **Automated request-by-request regression tests** against 1.1: the project has no test target. The principle is enforced in code instead (every new request field is added only under a new choice or a recognised Minerva, and messages without new keys are sent as the same objects), and section 2 of the checklist covers it on the hardware.
 - **Minerva performance figures on the G5:** need the owner's G5 (checklist section 5).
+
+## Bonjour discovery of Minerva (after the G5 sign-off)
+
+Minerva provider only. `NSNetServiceBrowser` browses `_minerva._tcp.` in `local.` for five seconds on the main run loop (also scheduled in the modal-panel mode), and each result is resolved with `-resolveWithTimeout:`. The address is built from `-hostName`, the port from the resolved socket addresses (`-[NSNetService port]` is 10.5-only), and `path` from the TXT record (`/v1` if absent); raw addresses are never put in the URL. A result is "This Mac" when its host name matches this Mac's or one of its IPv4 addresses belongs to this Mac (`getifaddrs`), and then uses `localhost`. The browser and resolves are stopped when the search ends, when the provider changes and when Preferences closes. The controls reuse the Custom model row, hidden for other providers.
+
+**Tested here:** modern-clang syntax check with no new diagnostics; and a small test program built from Pantheon's own helper code and address-building method, run on a MacBook Pro on the owner's network, which found "David Robinson's MacBook" and produced `http://david-robinsons-macbook.local:8642/v1`. **Not tested:** the Preferences controls and the failure offer in the built app, Tiger, and a request to that address (a direct connection from the test Mac was refused, which points to the MacBook's firewall or the test Mac's Local Network permission). Checklist section 6a covers these.
 
 ## Release-blocking items
 

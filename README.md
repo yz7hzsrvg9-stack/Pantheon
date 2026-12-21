@@ -8,7 +8,7 @@ It is written in Objective-C/AppKit and is intentionally built without WebKit, E
 
 Current release: **Pantheon 1.1**
 
-In development: **Pantheon 2.0** (this branch). It adds optional local AI through Minerva, Edit and Resend, Regenerate, long-conversation help, reasoning levels, and token and cost totals. It has not yet been built with Xcode 3.1.4 or run on the qualification Macs; see `CHANGELOG.md` and `docs/Pantheon-2-Qualification-Checklist.md`.
+In development: **Pantheon 2.0** (this branch). It adds optional local AI through Minerva, Edit and Resend, Regenerate, long-conversation help, reasoning levels, and token and cost totals. It has been built and tested by the owner on a Power Mac G5. Pantheon can also find Minerva on another Mac on the network (Bonjour). See `CHANGELOG.md` and `docs/Pantheon-2-Qualification-Checklist.md`.
 
 Pantheon 1.1 is a 32-bit Universal application (`ppc + i386`) built with Xcode 3.1.4 against the Mac OS X 10.4u SDK with a Mac OS X 10.4 deployment target. The Release Universal build has been runtime-qualified on both Intel Leopard and a PowerPC G5, where it behaved exactly as the prior PowerPC-only build. Pantheon 1.0 also established the PowerPC/Tiger runtime baseline across G3, G4 and G5 systems, including a 500 MHz iBook G3 with 640 MB RAM on Mac OS X 10.4.11 Tiger.
 
