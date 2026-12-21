@@ -33,6 +33,6 @@ The Universal Release build was runtime-smoked successfully on both Intel Leopar
 
 ## Retained evidence
 
-`Source Files/ThirdParty/wolfssl/Testing/` retains the useful qualification artefacts, logs, header snapshots, pre-Universal snapshot and before-Tiger-Universal snapshot. Disposable configured source/build/install working directories are intentionally excluded from source control.
+`Source Files/ThirdParty/wolfssl/Testing/` held the useful qualification artefacts, logs, header snapshots, pre-Universal snapshot and before-Tiger-Universal snapshot. It was removed from the source tree in Pantheon 2.0 and remains in the repository history at the Pantheon 1.1 commit (`cdd94ef`). Disposable configured source/build/install working directories are intentionally excluded from source control.
 
 The existing GitHub repository's `wolfssl-5.7.6-release.tar.gz` remains the corresponding upstream source and must be retained for distribution.

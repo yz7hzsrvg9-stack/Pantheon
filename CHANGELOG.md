@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased — Bonjour discovery of Minerva, not yet tested on native hardware
+## 2.0 — 21 December 2026
+
+Built with Xcode 3.1.4 and tested by the owner on a Power Mac G5, and on a second Mac with Minerva shared over the network.
 
 - **Find Minerva on the network** (Minerva provider only): in Preferences, the row below the API base URL becomes "On network:", with a menu and a **Find** button. Find looks for Minerva's Bonjour announcement (`_minerva._tcp`) for five seconds, lists each Mac found by its computer name, and fills in the address (`http://<name>.local:<port><path>`, from the resolved host name and the TXT record's `path`, `/v1` if absent). If exactly one other Mac is found while this Mac is chosen, its address is filled in at once. The Mac running Minerva sees its own announcement and shows it as "This Mac" (`localhost`). The address field stays editable.
 - **Offer after a failed request**: when Minerva is set to this Mac and does not answer, Pantheon looks on the network once per launch and, if it finds Minerva elsewhere, offers to use it. Test / Refresh suggests Find in the same case.
 - Help explains Minerva on another Mac, including the firewall setting for `minerva-server`.
 - Other providers, and the Custom provider's row, are unchanged.
-
-## 2.0 — built and tested by the owner on a Power Mac G5, 21 December 2026
 
 Everything new is optional. With no new choice made, every request a 1.1 user sends is the same as in 1.1, and existing conversations and settings are read unchanged (new information is stored as extra keys that 1.1 ignores; no migration).
 
@@ -20,8 +20,10 @@ Everything new is optional. With no new choice made, every request a 1.1 user se
 - **Reasoning level** per provider and model (Conversation > Reasoning), sent as `reasoning_effort` only when chosen. If a model rejects it, Pantheon retries without it, says so, and returns that model to Model Default.
 - **Tokens and costs**: the status line shows the provider and model, the last reply's measured tokens and the conversation's total; the tooltip gives cached tokens, Minerva's timings and web-search counts. Costs come only from prices the user enters (Conversation > Model Prices…); blank means unknown, never zero.
 - **Help**: new topics for Minerva, editing and regenerating, long conversations, reasoning level, and tokens and costs.
-- **New Dock icon** with transparency (all classic icon sizes, 16 to 512 pixels, as in 1.1), built from `Source Files/Artwork/Pantheon-Icon.png` by `Source Files/Artwork/make-icns.m`.
+- **New Dock icon** with transparency (all classic icon sizes, 16 to 512 pixels, as in 1.1), built from the master PNG with Minerva's icon tool (`Tools/make-icns.m` in Minerva's source).
 - **Landscape About window** with the new artwork, replacing the standard About panel.
+
+- **Source tree tidied**: the old wolfSSL build snapshots and qualification logs under `ThirdParty/wolfSSL/Testing`, and the duplicate `Artwork/Pantheon.icns`, were removed. They remain in the history at the 1.1 commit. The app links the same `ThirdParty/Lib/libwolfssl.a` as 1.1, and the wolfSSL source archive is kept, as its licence requires.
 
 ## 1.1 — 2026-08-19
 

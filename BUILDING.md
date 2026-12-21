@@ -43,7 +43,7 @@ The PowerPC slice is the previously qualified Tiger-compatible Pantheon wolfSSL 
 
 Detailed build/qualification evidence is retained under:
 
-`Source Files/ThirdParty/wolfssl/Testing/`
+the repository history at the Pantheon 1.1 commit (`cdd94ef`), under `Source Files/ThirdParty/wolfssl/Testing/` (removed from the source tree in 2.0)
 
 The disposable configured wolfSSL working tree and install stage are deliberately not committed.
 
@@ -57,10 +57,10 @@ The existing GitHub repository contains the complete wolfSSL 5.7.6 corresponding
 
 ## The Dock icon (Pantheon 2.0)
 
-`Source Files/UI/Pantheon.icns` is built from `Source Files/Artwork/Pantheon-Icon.png` (a square PNG with transparency) by `Source Files/Artwork/make-icns.m`, Minerva's icon tool. It writes the classic icon types Tiger reads (16, 32, 48 and 128 pixels with 8-bit masks) plus 256 and 512 pixels for Leopard. It runs on a current Mac:
+`Source Files/UI/Pantheon.icns` was built from the master icon (a square PNG with transparency, kept outside this repository; also in the history at commit `eec7a59`) with Minerva's icon tool, `Tools/make-icns.m` in Minerva's source. It writes the classic icon types Tiger reads (16, 32, 48 and 128 pixels with 8-bit masks) plus 256 and 512 pixels for Leopard. It runs on a current Mac:
 
     clang -fobjc-arc -framework Foundation -framework ImageIO -framework CoreGraphics \
-          -o make-icns "Source Files/Artwork/make-icns.m"
-    ./make-icns "Source Files/Artwork/Pantheon-Icon.png" "Source Files/UI/Pantheon.icns"
+          -o make-icns make-icns.m
+    ./make-icns Pantheon-Icon.png "Source Files/UI/Pantheon.icns"
 
-The same file is copied to `Source Files/Artwork/Pantheon.icns`. The About window's artwork is `Source Files/Artwork/About-Artwork.png` (400 pixels wide), included in the project's Resources.
+The About window's artwork is `Source Files/Artwork/About-Artwork.png` (400 pixels wide), included in the project's Resources.

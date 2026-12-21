@@ -4,7 +4,7 @@ Pantheon contains or links against third-party material. Those components remain
 
 ## wolfSSL / wolfCrypt 5.7.6
 
-Pantheon 1.1 links statically against wolfSSL / wolfCrypt version 5.7.6 as a Universal `ppc + i386` archive.
+Pantheon links statically against wolfSSL / wolfCrypt version 5.7.6 as a Universal `ppc + i386` archive.
 
 Copyright is held by wolfSSL Inc. and contributors.
 
@@ -14,9 +14,7 @@ Corresponding wolfSSL source is retained in the existing repository at:
 
 `Source Files/ThirdParty/wolfSSL/wolfssl-5.7.6-release.tar.gz`
 
-Pantheon 1.1 Universal build/qualification evidence is retained under:
-
-`Source Files/ThirdParty/wolfssl/Testing/`
+Earlier wolfSSL build snapshots and the 1.1 Universal qualification evidence (logs, header and option diffs, round-trip archives) were removed from the source tree in 2.0; they remain in the repository history at the Pantheon 1.1 commit (`cdd94ef`), under `Source Files/ThirdParty/wolfssl/Testing/`.
 
 ## CA certificate bundle (`cacert.pem`)
 
