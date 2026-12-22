@@ -194,6 +194,8 @@
     BOOL modelDiscoveryInFlight;
     BOOL refreshModelsAgain;
     NSDictionary *testedModels;   /* list fetched while Preferences is open; dropped by Cancel */
+    NSString *loadedAPIKey;   /* the saved key as put in the Preferences field */
+    NSString *confirmedKeyAddress;   /* provider and server that key may go to, until Preferences is reopened */
     BOOL requestCancelledByUser;
 
     // Range of the "Pantheon: Thinking..." placeholder line currently

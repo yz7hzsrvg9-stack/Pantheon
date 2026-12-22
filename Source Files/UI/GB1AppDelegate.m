@@ -553,6 +553,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (NSDictionary *)configurationForAIProvider:(NSString *)provider baseURL:(NSString *)typedBaseURL;
 - (NSDictionary *)savedDiscoveryContextForAIProvider:(NSString *)provider;
 - (NSDictionary *)enteredDiscoveryContext;
+- (BOOL)confirmSavedKeyForEnteredAddress;
 - (void)storeDiscoveredModels:(NSDictionary *)discovered;
 
 - (NSString *)displayNameForModelIdentifier:(NSString *)identifier;
@@ -912,6 +913,8 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
         [NSString stringWithFormat:@"%@ API key:", provider])];
     NSString *key = [self apiKeyForAIProvider:provider];
     [apiKeyField setStringValue:(key != nil ? key : @"")];
+    [loadedAPIKey release];
+    loadedAPIKey = [key copy];
     [self populateModelPopup];
     if (minerva) {
         [apiStatusLabel setStringValue:
@@ -2628,11 +2631,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [self buildPreferencesWindow];
     }
 
+    [confirmedKeyAddress release];
+    confirmedKeyAddress = nil;
     NSString *selectedAIProvider = [self selectedAIProvider];
     [aiProviderPopup selectItemWithTitle:selectedAIProvider];
     [self aiProviderChanged:aiProviderPopup];
     NSString *existingKey = [self apiKeyForAIProvider:selectedAIProvider];
-    [apiKeyField setStringValue:(existingKey != nil ? existingKey : @"")];
     NSString *storedProvider = [[NSUserDefaults standardUserDefaults] stringForKey:kGB1SearchProviderDefaultsKey];
     if (storedProvider == nil || [storedProvider length] == 0) {
         NSString *legacyBraveKey = [[KeychainManager sharedManager] secretStringForService:kGB1KeychainServiceBraveSearch];
@@ -2772,6 +2776,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         }
     }
 
+    if (![self confirmSavedKeyForEnteredAddress]) return;
     [NSApp endSheet:preferencesWindow returnCode:NSOKButton];
 }
 
@@ -5371,7 +5376,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             @"Models and Connection", @"title",
             @"Open Preferences… to choose Anthropic, Google, Locai Labs, OpenAI or Custom, then choose a default model. Enter an API key when the endpoint requires one. Custom endpoints may leave the key blank when unauthenticated access is permitted.\n\n"
              "Custom Base URLs may use HTTPS, or plain HTTP for a trusted local/LAN-hosted OpenAI-compatible server.\n\n"
-             "Click Test / Refresh to verify the connection and retrieve the available model list. It uses the settings as typed; they are kept only when you click Save.\n\n"
+             "Click Test / Refresh to verify the connection and retrieve the available model list. It uses the settings as typed; they are kept only when you click Save. Pantheon asks before it sends a saved API key to a different server.\n\n"
              "Pantheon does not choose a model for you, and keeps your choice even if the provider's list no longer shows it.\n\n"
              "For Anthropic, Workspace ID is optional. It is needed only when the API key belongs to the whole organisation rather than one workspace, and is sent only to Anthropic.\n\n"
              "The model selector at the bottom-right of the chat area chooses the model for a particular conversation, from its own provider's list. The choice is saved with that conversation.\n\n"
@@ -8014,6 +8019,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [apiStatusLabel setStringValue:@"Enter an API key first."];
         return;
     }
+    if (![self confirmSavedKeyForEnteredAddress]) return;
 
     modelDiscoveryInFlight = YES;
     [testConnectionButton setEnabled:NO];
@@ -8055,6 +8061,43 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                                            key:[[apiKeyField stringValue] stringByTrimmingCharactersInSet:blank]
                                        baseURL:[[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:blank]
                                    workspaceID:[workspaceIDField stringValue]];
+}
+
+/*
+ * Custom and Minerva addresses can be changed while the key field still holds
+ * the saved key, shown only as dots. Ask once before that key goes to another
+ * server.
+ */
+- (BOOL)confirmSavedKeyForEnteredAddress
+{
+    NSDictionary *entered = [self enteredDiscoveryContext];
+    NSString *provider = [entered objectForKey:@"provider"];
+    NSString *key = [entered objectForKey:@"apiKey"];
+    NSDictionary *saved = [self configurationForAIProvider:provider];
+    NSString *address = [NSString stringWithFormat:@"%@:%@", [entered objectForKey:@"host"], [entered objectForKey:@"port"]];
+    NSString *savedAddress = [NSString stringWithFormat:@"%@:%@", [saved objectForKey:@"host"], [saved objectForKey:@"port"]];
+    NSString *agreed = [[NSString stringWithFormat:@"%@ %@", provider, address] lowercaseString];
+    NSAlert *alert;
+    BOOL confirmed;
+
+    if ([key length] == 0 || ![key isEqualToString:loadedAPIKey] ||
+        [address caseInsensitiveCompare:savedAddress] == NSOrderedSame ||
+        [agreed isEqualToString:confirmedKeyAddress]) return YES;
+
+    alert = [[NSAlert alloc] init];
+    [alert setMessageText:[NSString stringWithFormat:@"Send your saved %@ API key to %@?", provider, address]];
+    [alert setInformativeText:[NSString stringWithFormat:
+        @"The key was saved for %@. Use it only if the new address should have it. Otherwise cancel, then clear the API key field or enter another key.",
+        savedAddress]];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert addButtonWithTitle:@"Use Saved Key"];
+    confirmed = ([alert runModal] == NSAlertSecondButtonReturn);
+    [alert release];
+    if (confirmed) {
+        [confirmedKeyAddress release];
+        confirmedKeyAddress = [agreed copy];
+    }
+    return confirmed;
 }
 
 /* Fetches the model list with the saved provider, key and Workspace ID. */
@@ -9468,8 +9511,10 @@ static BOOL GB1HostNameIsThisMac(NSString *host)
         NSDictionary *entry = [others objectAtIndex:0];
         [alert setInformativeText:[NSString stringWithFormat:
             @"Pantheon found Minerva on another Mac on this network: %@.\n\n"
-             "Use it for Minerva from now on? You can change this in Preferences.",
-            [entry objectForKey:@"name"]]];
+             "Use it for Minerva from now on? %@You can change this in Preferences.",
+            [entry objectForKey:@"name"],
+            ([[self apiKeyForAIProvider:kPantheonProviderMinerva] length] > 0 ?
+                @"Your saved Minerva API key will be sent to it. " : @"")]];
         [alert addButtonWithTitle:@"Use It"];
         [alert addButtonWithTitle:@"Not Now"];
         if ([alert runModal] == NSAlertFirstButtonReturn) {
@@ -10351,6 +10396,8 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     [currentConversation release];
     [pendingMessageAfterKeyEntry release];
     [testedModels release];
+    [confirmedKeyAddress release];
+    [loadedAPIKey release];
     [pendingAttachments release];
     [attachmentStatusLabel release];
     [attachmentListPopup release];
