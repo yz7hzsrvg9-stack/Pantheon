@@ -548,6 +548,12 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (NSArray *)availableNamedModelsForProvider:(NSString *)provider;
 - (void)showPreferencesForMissingKeyOfProvider:(NSString *)provider;
 - (void)populateModelPopup;
+- (void)fillModelPopup:(NSPopUpButton *)popup withModels:(NSArray *)models selected:(NSString *)selected;
+- (void)adoptSelectedProviderForEmptyConversation;
+- (NSDictionary *)configurationForAIProvider:(NSString *)provider baseURL:(NSString *)typedBaseURL;
+- (NSDictionary *)savedDiscoveryContextForAIProvider:(NSString *)provider;
+- (NSDictionary *)enteredDiscoveryContext;
+- (void)storeDiscoveredModels:(NSDictionary *)discovered;
 
 - (NSString *)displayNameForModelIdentifier:(NSString *)identifier;
 - (void)selectPreferredSpeechVoice;
@@ -823,31 +829,37 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 
 - (NSDictionary *)configurationForAIProvider:(NSString *)provider
 {
+    return [self configurationForAIProvider:provider baseURL:nil];
+}
+
+/* An address typed in Preferences is used for a test without being saved. */
+- (NSDictionary *)configurationForAIProvider:(NSString *)provider baseURL:(NSString *)typedBaseURL
+{
     provider = [self canonicalAIProviderName:provider];
     NSString *baseURL = nil;
-    NSString *fallbackModel = nil;
+    NSString *suggestedModel = nil;   /* offered until a model list exists; never chosen for the user */
     if ([provider isEqualToString:kPantheonProviderAnthropic]) {
         baseURL = @"https://api.anthropic.com/v1";
-        /* No built-in model: it comes from the model list and the user's choice. */
     } else if ([provider isEqualToString:kPantheonProviderGemini]) {
         baseURL = @"https://generativelanguage.googleapis.com/v1beta/openai";
-        fallbackModel = @"gemini-2.5-flash";
+        suggestedModel = @"gemini-2.5-flash";
     } else if ([provider isEqualToString:kPantheonProviderOpenAI]) {
         baseURL = @"https://api.openai.com/v1";
-        fallbackModel = @"gpt-4.1-mini";
+        suggestedModel = @"gpt-4.1-mini";
     } else if ([provider isEqualToString:kPantheonProviderCustom]) {
         baseURL = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonCustomBaseURLDefaultsKey];
-        fallbackModel = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonCustomModelDefaultsKey];
+        suggestedModel = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonCustomModelDefaultsKey];
+        if ([typedBaseURL length] > 0) baseURL = typedBaseURL;
         if (baseURL == nil || [baseURL length] == 0) baseURL = @"https://api.example.com/v1";
-        if (fallbackModel == nil || [fallbackModel length] == 0) fallbackModel = @"model-name";
     } else if ([provider isEqualToString:kPantheonProviderMinerva]) {
         baseURL = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonMinervaBaseURLDefaultsKey];
+        if ([typedBaseURL length] > 0) baseURL = typedBaseURL;
         if (baseURL == nil || [baseURL length] == 0) baseURL = kPantheonMinervaDefaultBaseURL;
-        fallbackModel = @"minerva-lite";
+        suggestedModel = @"minerva-lite";
     } else {
         provider = kPantheonProviderLocai;
         baseURL = @"https://api.locai.computer/v1";
-        fallbackModel = kGB1APIModel;
+        suggestedModel = kGB1APIModel;
     }
     while ([baseURL hasSuffix:@"/"] && [baseURL length] > 8) baseURL = [baseURL substringToIndex:[baseURL length]-1];
     NSURL *url = [NSURL URLWithString:baseURL];
@@ -868,21 +880,21 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     if (basePath == nil || [basePath length] == 0) basePath = @"";
     NSDictionary *requestHeaders = [self requestHeadersForAIProvider:provider
         workspaceID:[[NSUserDefaults standardUserDefaults] stringForKey:kPantheonAnthropicWorkspaceIDDefaultsKey]];
-    /* fallbackModel is last because it may be nil, and is then left out. */
+    /* suggestedModel is last because it may be nil, and is then left out. */
     return [NSDictionary dictionaryWithObjectsAndKeys:
         provider, @"provider", baseURL, @"baseURL", host, @"host", requestHeaders, @"requestHeaders",
         [NSNumber numberWithInt:port], @"port",
         [basePath stringByAppendingString:@"/chat/completions"], @"chatPath",
         [basePath stringByAppendingString:@"/models"], @"modelsPath",
         [basePath stringByAppendingString:@"/images/generations"], @"imagePath",
-        fallbackModel, @"fallbackModel", nil];
+        suggestedModel, @"suggestedModel", nil];
 }
 
+/* Shows the chosen provider's saved settings. Nothing changes until Save. */
 - (void)aiProviderChanged:(id)sender
 {
     NSString *provider = [[aiProviderPopup selectedItem] title];
     if (provider == nil) provider = kPantheonProviderLocai;
-    [[NSUserDefaults standardUserDefaults] setObject:provider forKey:kPantheonAIProviderDefaultsKey];
     NSDictionary *config = [self configurationForAIProvider:provider];
     BOOL custom = [provider isEqualToString:kPantheonProviderCustom];
     BOOL minerva = [provider isEqualToString:kPantheonProviderMinerva];
@@ -901,7 +913,6 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     NSString *key = [self apiKeyForAIProvider:provider];
     [apiKeyField setStringValue:(key != nil ? key : @"")];
     [self populateModelPopup];
-    [self populateConversationModelPopup];
     if (minerva) {
         [apiStatusLabel setStringValue:
             @"Open the Minerva app first, then click Test / Refresh."];
@@ -943,7 +954,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     alert = [[NSAlert alloc] init];
     [alert setMessageText:@"Choose a model first"];
     [alert setInformativeText:[NSString stringWithFormat:
-        @"No model has been chosen for %@. In Preferences, click Test / Refresh to list its models, then choose one.",
+        @"No model has been chosen for %@. Choose one from the menu at the bottom right of the chat, or choose a default in Preferences. Test / Refresh in Preferences lists the available models.",
         [self conversationProvider:currentConversation]]];
     [alert addButtonWithTitle:@"OK"];
     [alert runModal];
@@ -956,12 +967,8 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
     NSString *provider = (currentConversation != nil ? [currentConversation objectForKey:kPantheonConversationProviderKey] : nil);
     if (provider == nil) provider = [self selectedAIProvider];
     NSString *model = (currentConversation != nil ? [currentConversation objectForKey:kGB1ConversationModelKey] : nil);
-    NSString *selectedKey = [self selectedModelDefaultsKeyForProvider:provider];
-    if (model == nil || [model length] == 0) model = [[NSUserDefaults standardUserDefaults] stringForKey:selectedKey];
     if (model == nil || [model length] == 0 || [model isEqualToString:kGB1AutomaticModelChoice]) {
-        NSArray *models = [[NSUserDefaults standardUserDefaults] arrayForKey:[self cachedModelsDefaultsKeyForProvider:provider]];
-        if ([models isKindOfClass:[NSArray class]] && [models count] > 0) return [models objectAtIndex:0];
-        return [[self configurationForAIProvider:provider] objectForKey:@"fallbackModel"];
+        return [self defaultNamedModelForProvider:provider];
     }
     return model;
 }
@@ -970,14 +977,11 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 {
     NSArray *models = [[NSUserDefaults standardUserDefaults] arrayForKey:[self cachedModelsDefaultsKeyForProvider:provider]];
     if (![models isKindOfClass:[NSArray class]] || [models count] == 0) {
-        NSString *fallback = [[self configurationForAIProvider:provider] objectForKey:@"fallbackModel"];
-        if (fallback == nil) fallback = [[NSUserDefaults standardUserDefaults] stringForKey:[self selectedModelDefaultsKeyForProvider:provider]];
-        models = (fallback != nil && [fallback length] > 0) ? [NSArray arrayWithObject:fallback] : [NSArray array];
+        NSString *suggested = [[self configurationForAIProvider:provider] objectForKey:@"suggestedModel"];
+        models = ([suggested length] > 0) ? [NSArray arrayWithObject:suggested] : [NSArray array];
     }
     return models;
 }
-
-
 
 - (id)init
 {
@@ -2785,21 +2789,65 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
         NSString *selectedAIProvider = [[aiProviderPopup selectedItem] title];
         if (selectedAIProvider == nil) selectedAIProvider = kPantheonProviderLocai;
+        NSString *previousDefault = [self defaultNamedModelForProvider:selectedAIProvider];
+        NSString *savedModel = [[modelPopup selectedItem] representedObject];
+        NSDictionary *previousContext = [self savedDiscoveryContextForAIProvider:selectedAIProvider];
+
+        /* The key first: if the Keychain refuses it, the old key must not be
+           left paired with a new address. */
+        NSString *newKey = [[apiKeyField stringValue]
+            stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSString *aiKeychainService =
+            [self keychainServiceForAIProvider:selectedAIProvider];
+        BOOL aiKeySaved = YES;
+
+        if (newKey != nil && [newKey length] > 0) {
+            aiKeySaved = [[KeychainManager sharedManager]
+                setSecretString:newKey
+                     forService:aiKeychainService];
+        } else {
+            aiKeySaved = [[KeychainManager sharedManager]
+                deleteSecretForService:aiKeychainService];
+        }
+
+        if (!aiKeySaved) {
+            NSAlert *alert = [[NSAlert alloc] init];
+            [alert setMessageText:[NSString stringWithFormat:
+                @"Couldn't save %@ API key", selectedAIProvider]];
+            [alert setInformativeText:@"The key could not be stored in the Keychain. "
+                @"This can happen if your login Keychain is locked -- try opening "
+                @"Keychain Access.app, unlocking your keychain there, and saving again. "
+                @"No other changes were saved."];
+            [alert addButtonWithTitle:@"OK"];
+            [alert runModal];
+            [alert release];
+            /* The message stays in the input field, but no longer waits: a later
+               Save could be made for another conversation. */
+            [pendingMessageAfterKeyEntry release];
+            pendingMessageAfterKeyEntry = nil;
+            [testedModels release];
+            testedModels = nil;
+            return;
+        }
+
         [defaults setObject:selectedAIProvider forKey:kPantheonAIProviderDefaultsKey];
 
         /*
          * An unused new conversation follows the provider chosen in
          * Preferences. Conversations with messages retain their provider.
          */
-        if (currentConversation != nil &&
-            [conversationHistory count] == 0) {
-            [currentConversation setObject:selectedAIProvider
-                                    forKey:kPantheonConversationProviderKey];
-        }
+        [self adoptSelectedProviderForEmptyConversation];
 
         if ([selectedAIProvider isEqualToString:kPantheonProviderCustom]) {
             NSString *customURL = [[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
             NSString *customModel = [[customModelField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            /* A newly typed model is a choice, unless another was picked in the menu. */
+            if ([customModel length] > 0 &&
+                ![customModel isEqualToString:[defaults stringForKey:kPantheonCustomModelDefaultsKey]] &&
+                (savedModel == nil || [savedModel isEqualToString:previousDefault])) {
+                savedModel = customModel;
+            }
             if ([customURL length] > 0) [defaults setObject:customURL forKey:kPantheonCustomBaseURLDefaultsKey];
             if ([customModel length] > 0) [defaults setObject:customModel forKey:kPantheonCustomModelDefaultsKey];
         }
@@ -2821,9 +2869,16 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [self updateSpeechControlVisibility];
         [defaults setBool:([markdownCheckbox state] == NSOnState) forKey:kGB1MarkdownDefaultsKey];
         [defaults setObject:[[externalKnowledgePopup selectedItem] title] forKey:kGB1ExternalKnowledgeModeDefaultsKey];
-        if ([modelPopup selectedItem] != nil) {
-            NSString *savedModel = [[modelPopup selectedItem] representedObject];
-            NSString *previousDefault = [self defaultNamedModelForProvider:selectedAIProvider];
+        /* A model list belongs to the settings it was fetched with. */
+        if (previousContext != nil &&
+            ![previousContext isEqual:[self savedDiscoveryContextForAIProvider:selectedAIProvider]]) {
+            [defaults removeObjectForKey:[self cachedModelsDefaultsKeyForProvider:selectedAIProvider]];
+            [self storeMinervaEntries:nil forProvider:selectedAIProvider];
+        }
+        if ([[testedModels objectForKey:@"context"] isEqual:[self savedDiscoveryContextForAIProvider:[self selectedAIProvider]]]) {
+            [self storeDiscoveredModels:testedModels];
+        }
+        if (savedModel != nil) {
             [defaults setObject:savedModel
                            forKey:[self selectedModelDefaultsKeyForProvider:
                                selectedAIProvider]];
@@ -2883,37 +2938,10 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             [providerAlert setMessageText:[NSString stringWithFormat:@"Couldn't save %@ API key", selectedProvider]];
             [providerAlert setInformativeText:@"The search-provider key could not be stored in Keychain."];
             [providerAlert addButtonWithTitle:@"OK"]; [providerAlert runModal]; [providerAlert release];
-            return;
-        }
-
-        NSString *newKey = [[apiKeyField stringValue]
-            stringByTrimmingCharactersInSet:
-                [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        NSString *aiKeychainService =
-            [self keychainServiceForAIProvider:selectedAIProvider];
-        BOOL aiKeySaved = YES;
-
-        if (newKey != nil && [newKey length] > 0) {
-            aiKeySaved = [[KeychainManager sharedManager]
-                setSecretString:newKey
-                     forService:aiKeychainService];
-        } else {
-            aiKeySaved = [[KeychainManager sharedManager]
-                deleteSecretForService:aiKeychainService];
-        }
-
-        if (!aiKeySaved) {
-            NSAlert *alert = [[NSAlert alloc] init];
-            [alert setMessageText:[NSString stringWithFormat:
-                @"Couldn't save %@ API key", selectedAIProvider]];
-            [alert setInformativeText:@"The key could not be stored in the Keychain. "
-                @"This can happen if your login Keychain is locked -- try opening "
-                @"Keychain Access.app, unlocking your keychain there, and saving again."];
-            [alert addButtonWithTitle:@"OK"];
-            [alert runModal];
-            [alert release];
-            // Don't treat the pending message as ready to send --
-            // the key genuinely isn't stored, so return early.
+            [pendingMessageAfterKeyEntry release];
+            pendingMessageAfterKeyEntry = nil;
+            [testedModels release];
+            testedModels = nil;
             return;
         }
 
@@ -2936,6 +2964,9 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             [self refreshModelsForSavedProvider];
         }
     }
+
+    [testedModels release];
+    testedModels = nil;
 
     // If a message was waiting on a key being entered, send it now
     // if a key actually got saved; otherwise just leave it be --
@@ -4081,17 +4112,6 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
                 discoveredMinerva = entries;
                 discoveredModels = [self modelIdentifiersFromParsedResponse:parsedModels];
                 minervaInfo = [entries objectForKey:model];
-                if (minervaInfo == nil) {
-                    unsigned int modelIndex;
-                    for (modelIndex = 0; modelIndex < [discoveredModels count]; modelIndex++) {
-                        NSString *candidate = [discoveredModels objectAtIndex:modelIndex];
-                        if ([entries objectForKey:candidate] != nil) {
-                            model = candidate;
-                            minervaInfo = [entries objectForKey:candidate];
-                            break;
-                        }
-                    }
-                }
             }
         }
     }
@@ -4760,6 +4780,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     if (minervaInfo != nil) [result setObject:[NSNumber numberWithBool:YES] forKey:@"minerva"];
     if (discoveredMinerva != nil) [result setObject:discoveredMinerva forKey:@"discoveredMinerva"];
     if (discoveredModels != nil) [result setObject:discoveredModels forKey:@"discoveredModels"];
+    [result setObject:[NSArray arrayWithObjects:apiHost, [NSNumber numberWithInt:apiPort], apiPath, nil] forKey:@"endpoint"];
     if (externalLookupAttempted && searchProvider != nil && ![searchProvider isEqualToString:@"None"] &&
         searchAPIKey != nil && [searchAPIKey length] > 0) {
         [result setObject:searchProvider forKey:@"keyedSearchProvider"];
@@ -4829,14 +4850,14 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSDictionary *discoveredMinerva = [result objectForKey:@"discoveredMinerva"];
     NSArray *discoveredModels = [result objectForKey:@"discoveredModels"];
     NSString *resultProvider = [result objectForKey:@"provider"];
-    if (discoveredMinerva != nil && discoveredModels != nil && resultProvider != nil) {
+    NSDictionary *configuration = [self configurationForAIProvider:resultProvider];
+    if (discoveredMinerva != nil && discoveredModels != nil && resultProvider != nil &&
+        /* unless its address was changed meanwhile */
+        [[result objectForKey:@"endpoint"] isEqual:[NSArray arrayWithObjects:[configuration objectForKey:@"host"],
+            [configuration objectForKey:@"port"], [configuration objectForKey:@"chatPath"], nil]]) {
         [[NSUserDefaults standardUserDefaults] setObject:discoveredModels
                                                   forKey:[self cachedModelsDefaultsKeyForProvider:resultProvider]];
         [self storeMinervaEntries:discoveredMinerva forProvider:resultProvider];
-        if (targetConversation != nil && [result objectForKey:@"model"] != nil) {
-            [targetConversation setObject:[result objectForKey:@"model"] forKey:kGB1ConversationModelKey];
-        }
-        [self populateModelPopup];
         [self populateConversationModelPopup];
     }
 
@@ -5350,7 +5371,8 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
             @"Models and Connection", @"title",
             @"Open Preferences… to choose Anthropic, Google, Locai Labs, OpenAI or Custom, then choose a default model. Enter an API key when the endpoint requires one. Custom endpoints may leave the key blank when unauthenticated access is permitted.\n\n"
              "Custom Base URLs may use HTTPS, or plain HTTP for a trusted local/LAN-hosted OpenAI-compatible server.\n\n"
-             "Click Test / Refresh to verify the connection and retrieve the available model list.\n\n"
+             "Click Test / Refresh to verify the connection and retrieve the available model list. It uses the settings as typed; they are kept only when you click Save.\n\n"
+             "Pantheon does not choose a model for you, and keeps your choice even if the provider's list no longer shows it.\n\n"
              "For Anthropic, Workspace ID is optional. It is needed only when the API key belongs to the whole organisation rather than one workspace, and is sent only to Anthropic.\n\n"
              "The model selector at the bottom-right of the chat area chooses the model for a particular conversation, from its own provider's list. The choice is saved with that conversation.\n\n"
              "When supplied, the API key is stored in the macOS Keychain.\n\n"
@@ -5379,7 +5401,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
              "SETTING UP\n"
              "1. Open Minerva and wait until it says it is ready for Pantheon.\n"
              "2. In Pantheon, open Preferences…, choose Minerva as the AI provider and click Test / Refresh. Pantheon recognises Minerva from its own model list, and offers Minerva Lite, Minerva Flex or both, as chosen in Minerva's window.\n"
-             "3. Click Save.\n\n"
+             "3. Choose a model and click Save.\n\n"
              "The address is normally http://localhost:8642/v1, which means Minerva on this Mac.\n\n"
              "MINERVA ON ANOTHER MAC\n"
              "1. On the Mac running Minerva, tick \"Let other Macs on this network use Minerva\" in Minerva's window.\n"
@@ -7859,75 +7881,78 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 
 - (NSString *)defaultNamedModelForProvider:(NSString *)provider
 {
-    NSArray *models = [self availableNamedModelsForProvider:provider];
     NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:[self selectedModelDefaultsKeyForProvider:provider]];
-    if (saved != nil && [saved length] > 0 && ![saved isEqualToString:kGB1AutomaticModelChoice] && [models containsObject:saved]) {
-        return saved;
+    if (saved != nil && [saved length] > 0 && ![saved isEqualToString:kGB1AutomaticModelChoice]) return saved;
+    /* Custom's model is typed by the user. */
+    if ([[self canonicalAIProviderName:provider] isEqualToString:kPantheonProviderCustom]) {
+        saved = [[NSUserDefaults standardUserDefaults] stringForKey:kPantheonCustomModelDefaultsKey];
+        if ([saved length] > 0) return saved;
     }
-    return ([models count] > 0) ? [models objectAtIndex:0] : nil;
+    return nil;
 }
 
-- (void)populateModelPopup
+/*
+ * A saved choice is always shown, even when the provider's list does not have
+ * it. With no choice made, the menu asks for one rather than choosing.
+ */
+- (void)fillModelPopup:(NSPopUpButton *)popup withModels:(NSArray *)models selected:(NSString *)selected
 {
-    [modelPopup removeAllItems];
-    NSArray *models = [self availableNamedModelsForProvider:[self selectedAIProvider]];
+    NSMenu *menu = [popup menu];
     unsigned int i;
+
+    [popup removeAllItems];
+    if ([selected length] == 0) {
+        [menu addItemWithTitle:@"Choose a model…" action:NULL keyEquivalent:@""];
+    } else if (![models containsObject:selected]) {
+        [[menu addItemWithTitle:[self displayNameForModelIdentifier:selected] action:NULL keyEquivalent:@""]
+            setRepresentedObject:selected];
+    }
     for (i = 0; i < [models count]; i++) {
         NSString *identifier = [models objectAtIndex:i];
         if (![identifier isKindOfClass:[NSString class]] || [identifier length] == 0) continue;
-        [modelPopup addItemWithTitle:[self displayNameForModelIdentifier:identifier]];
-        [[modelPopup lastItem] setRepresentedObject:identifier];
+        [[menu addItemWithTitle:[self displayNameForModelIdentifier:identifier] action:NULL keyEquivalent:@""]
+            setRepresentedObject:identifier];
     }
-    NSString *selectedPreference = [self defaultNamedModelForProvider:[self selectedAIProvider]];
-    NSMenuItem *item = nil;
-    unsigned int selectedIndex;
-    for (selectedIndex = 0; selectedIndex < [[modelPopup itemArray] count]; selectedIndex++) {
-        NSMenuItem *candidate = [[modelPopup itemArray] objectAtIndex:selectedIndex];
-        if ([[candidate representedObject] isEqualToString:selectedPreference]) { item = candidate; break; }
+    [popup selectItemAtIndex:0];
+    for (i = 0; [selected length] > 0 && i < (unsigned int)[popup numberOfItems]; i++) {
+        if ([[[popup itemAtIndex:i] representedObject] isEqualToString:selected]) {
+            [popup selectItemAtIndex:i];
+            break;
+        }
     }
-    if (item != nil) [modelPopup selectItem:item];
-    else if ([modelPopup numberOfItems] > 0) [modelPopup selectItemAtIndex:0];
 }
 
-- (void)populateConversationModelPopup
+/* The default model of the provider shown in Preferences. */
+- (void)populateModelPopup
 {
-    if (conversationModelPopup == nil) return;
-    [conversationModelPopup removeAllItems];
-    /*
-     * The models offered are those of the conversation's own provider. An
-     * empty conversation adopts the provider chosen in Preferences.
-     */
+    NSString *provider = [[aiProviderPopup selectedItem] title];
+    if (provider == nil) provider = [self selectedAIProvider];
+    [self fillModelPopup:modelPopup withModels:[self availableNamedModelsForProvider:provider]
+                selected:[self defaultNamedModelForProvider:provider]];
+}
+
+/* An empty conversation follows the provider saved in Preferences. */
+- (void)adoptSelectedProviderForEmptyConversation
+{
     if (currentConversation != nil && [conversationHistory count] == 0 &&
         ![[self conversationProvider:currentConversation] isEqualToString:[self selectedAIProvider]]) {
         [currentConversation setObject:[self selectedAIProvider] forKey:kPantheonConversationProviderKey];
         [currentConversation removeObjectForKey:kGB1ConversationModelKey];
     }
-    NSString *provider = [self conversationProvider:currentConversation];
-    NSArray *models = [self availableNamedModelsForProvider:provider];
-    unsigned int i;
-    for (i = 0; i < [models count]; i++) {
-        NSString *m = [models objectAtIndex:i];
-        if (![m isKindOfClass:[NSString class]] || [m length] == 0) continue;
-        [conversationModelPopup addItemWithTitle:[self displayNameForModelIdentifier:m]];
-        [[conversationModelPopup lastItem] setRepresentedObject:m];
-    }
-    NSString *selected = currentConversation != nil ? [currentConversation objectForKey:kGB1ConversationModelKey] : nil;
-    if ([models count] == 0 && selected != nil && [selected length] > 0) {
-        /* No model list yet: the conversation keeps the model it has. */
-        [conversationModelPopup addItemWithTitle:[self displayNameForModelIdentifier:selected]];
-        [[conversationModelPopup lastItem] setRepresentedObject:selected];
-    } else if (selected == nil || [selected length] == 0 || [selected isEqualToString:kGB1AutomaticModelChoice] || ![models containsObject:selected]) {
-        selected = [self defaultNamedModelForProvider:provider];
-        if (currentConversation != nil && selected != nil) [currentConversation setObject:selected forKey:kGB1ConversationModelKey];
-    }
-    NSMenuItem *item = nil;
-    unsigned int selectedIndex;
-    for (selectedIndex = 0; selectedIndex < [[conversationModelPopup itemArray] count]; selectedIndex++) {
-        NSMenuItem *candidate = [[conversationModelPopup itemArray] objectAtIndex:selectedIndex];
-        if ([[candidate representedObject] isEqualToString:selected]) { item = candidate; break; }
-    }
-    if (item != nil) [conversationModelPopup selectItem:item];
-    else if ([conversationModelPopup numberOfItems] > 0) [conversationModelPopup selectItemAtIndex:0];
+}
+
+/* The models offered are those of the conversation's own provider. */
+- (void)populateConversationModelPopup
+{
+    NSString *selected;
+
+    if (conversationModelPopup == nil) return;
+    [self adoptSelectedProviderForEmptyConversation];
+    selected = [self selectedModelIdentifier];
+    if (currentConversation != nil && selected != nil) [currentConversation setObject:selected forKey:kGB1ConversationModelKey];
+    [self fillModelPopup:conversationModelPopup
+              withModels:[self availableNamedModelsForProvider:[self conversationProvider:currentConversation]]
+                selected:selected];
     [conversationModelPopup setEnabled:!requestInFlight];
 }
 
@@ -7935,8 +7960,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 {
     if (requestInFlight || currentConversation == nil) { NSBeep(); [self populateConversationModelPopup]; return; }
     NSString *model = [[conversationModelPopup selectedItem] representedObject];
-    if (model == nil || [model length] == 0) model = [self defaultNamedModelForProvider:[self conversationProvider:currentConversation]];
-    if (model == nil) { NSBeep(); return; }
+    if (model == nil) return;   /* "Choose a model…" */
     [currentConversation setObject:model forKey:kGB1ConversationModelKey];
     [currentConversation setObject:[NSDate date] forKey:@"updatedAt"];
     [self scheduleConversationSave];
@@ -7984,17 +8008,12 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         return;
     }
 
-    NSString *provider = [[aiProviderPopup selectedItem] title];
-    if (provider == nil) provider = [self selectedAIProvider];
-
-    NSString *key = [[apiKeyField stringValue]
-        stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if ((key == nil || [key length] == 0) &&
-        ![self apiKeyIsOptionalForAIProvider:provider]) {
+    /* The settings as typed; only Save stores them. */
+    NSDictionary *context = [self enteredDiscoveryContext];
+    if (context == nil) {
         [apiStatusLabel setStringValue:@"Enter an API key first."];
         return;
     }
-    if (key == nil) key = @"";
 
     modelDiscoveryInFlight = YES;
     [testConnectionButton setEnabled:NO];
@@ -8002,49 +8021,53 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     [sendButton setEnabled:NO];
     [apiStatusLabel setStringValue:
         @"Testing connection and refreshing models…"];
-    if ([provider isEqualToString:kPantheonProviderCustom]) {
-        NSString *customURL = [[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        NSString *customModel = [[customModelField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([customURL length] > 0) [[NSUserDefaults standardUserDefaults] setObject:customURL forKey:kPantheonCustomBaseURLDefaultsKey];
-        if ([customModel length] > 0) [[NSUserDefaults standardUserDefaults] setObject:customModel forKey:kPantheonCustomModelDefaultsKey];
-    }
-    if ([provider isEqualToString:kPantheonProviderMinerva]) {
-        NSString *minervaURL = [[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if ([minervaURL length] > 0) [[NSUserDefaults standardUserDefaults] setObject:minervaURL forKey:kPantheonMinervaBaseURLDefaultsKey];
-    }
-    NSDictionary *config = [self configurationForAIProvider:provider];
-    NSDictionary *context = [[NSDictionary alloc]
-        initWithObjectsAndKeys:key, @"apiKey", provider, @"provider",
-            [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
-            [config objectForKey:@"modelsPath"], @"modelsPath",
-            [self requestHeadersForAIProvider:provider workspaceID:[workspaceIDField stringValue]], @"requestHeaders", nil];
-
     [NSThread detachNewThreadSelector:
         @selector(performModelDiscoveryWithContext:)
                              toTarget:self
                            withObject:context];
-    [context release];
+}
+
+/* What a model list is fetched with, and so what it belongs to; nil without a needed key. */
+- (NSDictionary *)discoveryContextForAIProvider:(NSString *)provider key:(NSString *)key
+                                        baseURL:(NSString *)baseURL workspaceID:(NSString *)workspaceID
+{
+    NSDictionary *config = [self configurationForAIProvider:provider baseURL:baseURL];
+
+    if ([key length] == 0 && ![self apiKeyIsOptionalForAIProvider:provider]) return nil;
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        (key != nil ? key : @""), @"apiKey", [config objectForKey:@"provider"], @"provider",
+        [config objectForKey:@"baseURL"], @"baseURL",
+        [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
+        [config objectForKey:@"modelsPath"], @"modelsPath",
+        [self requestHeadersForAIProvider:provider workspaceID:workspaceID], @"requestHeaders", nil];
+}
+
+- (NSDictionary *)savedDiscoveryContextForAIProvider:(NSString *)provider
+{
+    return [self discoveryContextForAIProvider:provider key:[self apiKeyForAIProvider:provider] baseURL:nil
+        workspaceID:[[NSUserDefaults standardUserDefaults] stringForKey:kPantheonAnthropicWorkspaceIDDefaultsKey]];
+}
+
+- (NSDictionary *)enteredDiscoveryContext
+{
+    NSCharacterSet *blank = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    return [self discoveryContextForAIProvider:[[aiProviderPopup selectedItem] title]
+                                           key:[[apiKeyField stringValue] stringByTrimmingCharactersInSet:blank]
+                                       baseURL:[[apiBaseURLField stringValue] stringByTrimmingCharactersInSet:blank]
+                                   workspaceID:[workspaceIDField stringValue]];
 }
 
 /* Fetches the model list with the saved provider, key and Workspace ID. */
 - (void)refreshModelsForSavedProvider
 {
-    NSString *provider = [self selectedAIProvider];
-    NSString *key = [self apiKeyForAIProvider:provider];
-    NSDictionary *config = [self configurationForAIProvider:provider];
-    NSDictionary *context;
+    NSDictionary *context = [self savedDiscoveryContextForAIProvider:[self selectedAIProvider]];
 
-    if ((key == nil || [key length] == 0) && ![self apiKeyIsOptionalForAIProvider:provider]) return;
+    if (context == nil) return;
     modelDiscoveryInFlight = YES;
     [testConnectionButton setEnabled:NO];
     [inputField setEnabled:NO];
     [sendButton setEnabled:NO];
     [apiStatusLabel setStringValue:@"Refreshing available models…"];
-    context = [NSDictionary dictionaryWithObjectsAndKeys:
-        (key != nil ? key : @""), @"apiKey", provider, @"provider",
-        [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
-        [config objectForKey:@"modelsPath"], @"modelsPath",
-        [config objectForKey:@"requestHeaders"], @"requestHeaders", nil];
     [NSThread detachNewThreadSelector:@selector(performModelDiscoveryWithContext:)
                              toTarget:self
                            withObject:context];
@@ -8058,7 +8081,6 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSString *apiKey = [requestContext objectForKey:@"apiKey"];
     int status = 0;
     NSString *error = nil;
-    NSString *provider = [requestContext objectForKey:@"provider"];
     NSData *data = [GB1Network getFromHost:[requestContext objectForKey:@"host"]
                                       port:[[requestContext objectForKey:@"port"] intValue]
                                       path:[requestContext objectForKey:@"modelsPath"]
@@ -8070,7 +8092,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     NSMutableDictionary *result =
         [NSMutableDictionary dictionaryWithObjectsAndKeys:
             [NSNumber numberWithInt:status], @"status",
-            (provider != nil ? provider : kPantheonProviderLocai), @"provider", nil];
+            requestContext, @"context", nil];
 
     if (data != nil) {
         [result setObject:data forKey:@"data"];
@@ -8099,8 +8121,19 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         return;
     }
 
+    /* The result counts only for the settings it was asked with. Those of the
+       saved settings are stored; those of a test wait for Save. */
+    NSDictionary *context = [result objectForKey:@"context"];
+    BOOL forSaved = [context isEqual:[self savedDiscoveryContextForAIProvider:[self selectedAIProvider]]];
+    BOOL forEntered = ([preferencesWindow isVisible] && [context isEqual:[self enteredDiscoveryContext]]);
+    if (!forEntered) {
+        [apiStatusLabel setStringValue:@"The settings have changed. Click Test / Refresh to check them."];
+        if (!forSaved) return;
+    }
+
     int status = [[result objectForKey:@"status"] intValue];
     NSData *data = [result objectForKey:@"data"];
+    if ((data == nil || status < 200 || status >= 300) && !forEntered) return;
     if (data == nil || status < 200 || status >= 300) {
         NSString *error = [result objectForKey:@"error"];
         NSString *detail = [GB1Network providerErrorMessageFromBody:data];
@@ -8108,7 +8141,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [apiStatusLabel setToolTip:error];
         [apiStatusLabel setStringValue:(status == 401 ? @"API key rejected (401)." : (error != nil ? error : [NSString stringWithFormat:@"Connection failed (%d).", status]))];
         /* Pantheon 2: Minerva not answering on this Mac; suggest Find. */
-        if (status == 0 && [[result objectForKey:@"provider"] isEqualToString:kPantheonProviderMinerva] &&
+        if (status == 0 && [[context objectForKey:@"provider"] isEqualToString:kPantheonProviderMinerva] &&
             GB1MinervaURLIsThisMac([apiBaseURLField stringValue])) {
             [apiStatusLabel setStringValue:[NSString stringWithFormat:
                 @"%@. Click Find to look on the network.", (error != nil ? error : @"No answer")]];
@@ -8120,36 +8153,39 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
     id parsed = [GB1JSON parseJSONData:data error:&parseError];
     NSArray *models = [self modelIdentifiersFromParsedResponse:parsed];
     if ([models count] == 0) {
-        [apiStatusLabel setStringValue:@"Connected, but no model identifiers were returned."];
+        if (forEntered) [apiStatusLabel setStringValue:@"Connected, but no model identifiers were returned."];
         return;
     }
 
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSString *provider = [result objectForKey:@"provider"];
-    if (provider == nil || [provider length] == 0) {
-        provider = [self selectedAIProvider];
+    NSDictionary *entries = [self minervaEntriesFromParsedResponse:parsed];
+    NSDictionary *discovered = [NSDictionary dictionaryWithObjectsAndKeys:
+        context, @"context", models, @"models", entries, @"minervaEntries", nil];
+    if (forSaved) {
+        [self storeDiscoveredModels:discovered];
+        [self populateConversationModelPopup];
+        [self updateChatStatusLabel];
     }
+    if (!forEntered) return;
 
-    NSString *modelsKey = [self cachedModelsDefaultsKeyForProvider:provider];
-    NSString *selectedKey = [self selectedModelDefaultsKeyForProvider:provider];
-    [defaults setObject:models forKey:modelsKey];
+    [testedModels release];
+    testedModels = [discovered retain];
+    /* Only the list is new: a choice already made in the menu stays. */
+    NSString *chosen = [[[[modelPopup selectedItem] representedObject] retain] autorelease];
+    [self fillModelPopup:modelPopup withModels:models selected:chosen];
+    [apiStatusLabel setStringValue:[NSString stringWithFormat:@"Connected. Found %u model%@%@.%@", (unsigned int)[models count], ([models count] == 1 ? @"" : @"s"),
+        ([entries objectForKey:[models objectAtIndex:0]] != nil ? @" from Minerva" : @""),
+        ([chosen length] > 0 ? @"" : @" Choose one below.")]];
+}
+
+/* Stores the list only. The user's choice of model is never changed by it. */
+- (void)storeDiscoveredModels:(NSDictionary *)discovered
+{
+    NSString *provider = [[discovered objectForKey:@"context"] objectForKey:@"provider"];
+    [[NSUserDefaults standardUserDefaults] setObject:[discovered objectForKey:@"models"]
+                                              forKey:[self cachedModelsDefaultsKeyForProvider:provider]];
     /* Pantheon 2: recognise Minerva by its own model-list entries. */
-    [self storeMinervaEntries:[self minervaEntriesFromParsedResponse:parsed] forProvider:provider];
-
-    NSString *selectedPreference = [defaults stringForKey:selectedKey];
-    if (selectedPreference == nil ||
-        [selectedPreference length] == 0 ||
-        [selectedPreference isEqualToString:kGB1AutomaticModelChoice] ||
-        ![models containsObject:selectedPreference]) {
-        [defaults setObject:[models objectAtIndex:0] forKey:selectedKey];
-    }
-
-    [defaults synchronize];
-    [self populateModelPopup];
-    [self populateConversationModelPopup];
-    [self updateChatStatusLabel];
-    [apiStatusLabel setStringValue:[NSString stringWithFormat:@"Connected. Found %u model%@%@.", (unsigned int)[models count], ([models count] == 1 ? @"" : @"s"),
-        ([self minervaInfoForProvider:provider model:[models objectAtIndex:0]] != nil ? @" from Minerva" : @"")]];
+    [self storeMinervaEntries:[discovered objectForKey:@"minervaEntries"] forProvider:provider];
+    [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 - (void)cancelActiveRequest:(id)sender
@@ -8265,9 +8301,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
 - (void)resetAppearanceDefaultsPressed:(id)sender
 {
     /* Reset the complete non-secret Preferences pane to the shipped state.
-       API keys and the app-lock password are deliberately preserved. */
-    [self populateModelPopup];
-    if ([modelPopup numberOfItems] > 0) [modelPopup selectItemAtIndex:0];
+       API keys, the app-lock password and the chosen model are kept. */
     [externalKnowledgePopup selectItemWithTitle:kGB1ExternalKnowledgeModeOff];
     [searchProviderPopup selectItemWithTitle:kGB1SearchProviderNone];
     [self searchProviderChanged:searchProviderPopup];
@@ -10061,7 +10095,6 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
 
     (void)sender;
     if (requestInFlight || modelDiscoveryInFlight || conversationHistory == nil) { NSBeep(); return; }
-    if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
     for (userIndex = (int)[conversationHistory count] - 1; userIndex >= 0; userIndex--) {
         if ([[[conversationHistory objectAtIndex:userIndex] objectForKey:@"role"] isEqualToString:@"user"]) break;
     }
@@ -10069,6 +10102,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
 
     apiKey = [self apiKeyForConversationRequestOrPrompt:[self conversationProvider:currentConversation]];
     if (apiKey == nil || ![self confirmModelIsSelected]) return;
+    if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
 
     removed = [conversationHistory subarrayWithRange:
         NSMakeRange(userIndex + 1, [conversationHistory count] - (userIndex + 1))];
@@ -10116,9 +10150,9 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
 
     (void)sender;
     if (requestInFlight || modelDiscoveryInFlight || source == nil || [conversationHistory count] == 0) { NSBeep(); return; }
-    if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
     apiKey = [self apiKeyForConversationRequestOrPrompt:provider];
     if (apiKey == nil || ![self confirmModelIsSelected]) return;
+    if (editingMessageIndex >= 0) [self cancelMessageEdit:nil];
     if (![title isKindOfClass:[NSString class]] || [title length] == 0) title = @"Untitled";
 
     for (i = 0; i < [conversationHistory count]; i++) {
@@ -10316,6 +10350,7 @@ static int GB1IntFromUsage(NSDictionary *usage, NSString *key)
     [allConversations release];
     [currentConversation release];
     [pendingMessageAfterKeyEntry release];
+    [testedModels release];
     [pendingAttachments release];
     [attachmentStatusLabel release];
     [attachmentListPopup release];

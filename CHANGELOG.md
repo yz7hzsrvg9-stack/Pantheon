@@ -5,7 +5,11 @@
 Not yet built with Xcode 3.1.4 or tried against the live Anthropic service.
 
 - **Anthropic Workspace ID** (optional, Anthropic only): a field in Preferences, sent as the `anthropic-workspace-id` header with every request to Anthropic (model list, Test / Refresh, chat, search query and image requests). Anthropic requires it when an API key belongs to the whole organisation. Left blank, no header is sent; no other provider ever receives it.
-- **No built-in Anthropic model**: the model comes from Anthropic's model list and the user's choice. With none chosen, Pantheon asks for one instead of sending. Saved choices are kept.
+- **The model is always the user's choice**, for every provider. Pantheon no longer picks the first model of a list or a built-in one, and no longer replaces a saved choice that the list does not show. With none chosen, the menus say "Choose a model…" and Pantheon asks for one instead of sending. Until a provider's list has been fetched, its former built-in model is offered in the menu but not selected (Anthropic has none).
+- **Preferences changes nothing until Save**: Test / Refresh uses the settings as typed, and Cancel discards them with any model list they fetched. Before, testing another Custom or Minerva address stored it at once, so after Cancel the saved API key could be sent to that address. Choosing a provider also took effect before Save.
+- **Saving a new API key and address**: if the Keychain refuses the key, the address is not changed either, and a message waiting for the key is no longer sent by a later Save; it stays in the input field.
+- **Model lists** are dropped when the provider's address, key or Workspace ID is changed, and fetched again. The chosen model is kept.
+- **Regenerate Reply** and **Continue from a Summary** no longer discard an edit in progress when they cannot send.
 - **Provider error messages**: when a request, model refresh or image request is refused, Pantheon shows the provider's own explanation. Before, streaming replies showed only a status number.
 - **Reasoning level**: a refused request is still sent again without the level, but the setting is no longer reset, and the notice appears only if the second request worked.
 - **Web search query**: if a provider's error names `temperature` or `max_tokens`, the query is asked for again without that setting. Other errors are not retried.

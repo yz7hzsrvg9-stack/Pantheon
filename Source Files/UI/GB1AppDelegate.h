@@ -193,6 +193,7 @@
     BOOL requestInFlight;
     BOOL modelDiscoveryInFlight;
     BOOL refreshModelsAgain;
+    NSDictionary *testedModels;   /* list fetched while Preferences is open; dropped by Cancel */
     BOOL requestCancelledByUser;
 
     // Range of the "Pantheon: Thinking..." placeholder line currently
