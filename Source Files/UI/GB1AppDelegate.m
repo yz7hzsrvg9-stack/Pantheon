@@ -545,6 +545,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (BOOL)confirmModelIsSelected;
 - (NSString *)cleanWorkspaceID:(NSString *)value;
 - (NSDictionary *)requestHeadersForAIProvider:(NSString *)provider workspaceID:(NSString *)workspaceID;
+- (NSDictionary *)modelListHeadersForAIProvider:(NSString *)provider workspaceID:(NSString *)workspaceID;
 - (NSArray *)availableNamedModelsForProvider:(NSString *)provider;
 - (void)showPreferencesForMissingKeyOfProvider:(NSString *)provider;
 - (void)populateModelPopup;
@@ -826,6 +827,20 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
         return [NSDictionary dictionary];
     }
     return [NSDictionary dictionaryWithObject:clean forKey:@"anthropic-workspace-id"];
+}
+
+/*
+ * The model list also needs anthropic-version: it is Anthropic's own service,
+ * not part of its OpenAI-compatible one, which chat uses and which does not.
+ */
+- (NSDictionary *)modelListHeadersForAIProvider:(NSString *)provider workspaceID:(NSString *)workspaceID
+{
+    NSMutableDictionary *headers = [NSMutableDictionary dictionaryWithDictionary:
+        [self requestHeadersForAIProvider:provider workspaceID:workspaceID]];
+    if ([[self canonicalAIProviderName:provider] isEqualToString:kPantheonProviderAnthropic]) {
+        [headers setObject:@"2023-06-01" forKey:@"anthropic-version"];
+    }
+    return headers;
 }
 
 - (NSDictionary *)configurationForAIProvider:(NSString *)provider
@@ -8045,7 +8060,7 @@ static NSTextField *GB1AboutText(NSView *parent, NSRect frame, NSString *text, N
         [config objectForKey:@"baseURL"], @"baseURL",
         [config objectForKey:@"host"], @"host", [config objectForKey:@"port"], @"port",
         [config objectForKey:@"modelsPath"], @"modelsPath",
-        [self requestHeadersForAIProvider:provider workspaceID:workspaceID], @"requestHeaders", nil];
+        [self modelListHeadersForAIProvider:provider workspaceID:workspaceID], @"requestHeaders", nil];
 }
 
 - (NSDictionary *)savedDiscoveryContextForAIProvider:(NSString *)provider
