@@ -6,9 +6,11 @@ It is written in Objective-C/AppKit and is intentionally built without WebKit, E
 
 ## Release
 
-Current release: **Pantheon 2.0**
+Current release: **Pantheon 2.1**
 
-Pantheon 2.0 adds optional local AI through Minerva (found on the network with Bonjour), Edit and Resend, Regenerate, long-conversation help, reasoning levels, and token and cost totals. It was built with Xcode 3.1.4 and tested by the owner on a Power Mac G5 and on a second Mac with Minerva shared over the network. See `CHANGELOG.md`.
+Pantheon 2.1 fixes Anthropic's model list and adds an optional Anthropic Workspace ID. The model is always your choice, provider errors are shown in the provider's own words, and Preferences changes nothing until you click Save. It also asks before sending a saved API key to a different server. See `CHANGELOG.md`.
+
+Pantheon 2.0 adds optional local AI through Minerva (found on the network with Bonjour), Edit and Resend, Regenerate, long-conversation help, reasoning levels, and token and cost totals. It was built with Xcode 3.1.4 and tested by the owner on a Power Mac G5 and on a second Mac with Minerva shared over the network.
 
 Pantheon 1.1 is a 32-bit Universal application (`ppc + i386`) built with Xcode 3.1.4 against the Mac OS X 10.4u SDK with a Mac OS X 10.4 deployment target. The Release Universal build has been runtime-qualified on both Intel Leopard and a PowerPC G5, where it behaved exactly as the prior PowerPC-only build. Pantheon 1.0 also established the PowerPC/Tiger runtime baseline across G3, G4 and G5 systems, including a 500 MHz iBook G3 with 640 MB RAM on Mac OS X 10.4.11 Tiger.
 
