@@ -552,6 +552,7 @@ static BOOL GB1StringLooksLikeUsableText(NSString *text)
 - (void)fillModelPopup:(NSPopUpButton *)popup withModels:(NSArray *)models selected:(NSString *)selected;
 - (void)adoptSelectedProviderForEmptyConversation;
 - (NSDictionary *)configurationForAIProvider:(NSString *)provider baseURL:(NSString *)typedBaseURL;
+- (NSString *)defaultNamedModelForProvider:(NSString *)provider;
 - (NSDictionary *)savedDiscoveryContextForAIProvider:(NSString *)provider;
 - (NSDictionary *)enteredDiscoveryContext;
 - (BOOL)confirmSavedKeyForEnteredAddress;
